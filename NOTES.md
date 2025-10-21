@@ -1,0 +1,965 @@
+# NOTES - Design Decisions and Trade-offs
+
+## High-Level Overview
+
+This implementation provides a **bidirectional synchronization system** between a local Todo API (NestJS) and an external Todo API (REST). The synchronization uses a **polling-based approach with dual job queues** (inbound/outbound) to handle data flow in both directions.
+
+### Architecture Pattern
+
+**Event-Driven Polling with Dual Queue System:**
+
+```
+Local API ←──[Inbound Queue]──← Polling ←──┐
+    ↓                                       │
+[Outbound Queue] ──────────────────→ External API
+```
+
+**Key Components:**
+1. **Polling Strategy**: Scheduled job (cron) fetches all data from external API every 60 seconds
+2. **Inbound Queue**: Processes changes detected in external API (External → Local)
+3. **Outbound Queue**: Processes changes made locally (Local → External)
+4. **Workers**: Process jobs from both queues with retry logic
+5. **SyncMapping Table**: Maps local entities to external entities (decoupled design)
+
+---
+
+## Key Design Decisions
+
+### 1. Polling vs Webhooks
+
+**Decision:** Use polling (scheduled task every 60 seconds)
+
+**Rationale:**
+- The external API **does not provide webhook support** based on OpenAPI specification
+- No endpoints available for registering callback URLs
+- No WebSocket or Server-Sent Events support documented
+
+**Trade-offs:**
+- ❌ **Latency**: Changes take up to 60 seconds to sync (vs <1s with webhooks)
+- ❌ **Load**: Periodic polling creates constant load even without changes
+- ✅ **Simplicity**: Easier to implement and reason about
+- ✅ **Reliability**: Works even if external API doesn't support push notifications
+- ✅ **Configurable**: Interval can be adjusted based on requirements
+
+**Performance Optimization:**
+- Use **checksums (MD5 hash)** to avoid processing unchanged entities
+- Only create queue jobs for entities that actually changed
+- Skip unnecessary database writes
+
+**Future Improvement:**
+- If external API adds webhook support, replace polling with event-driven approach
+- Reduce latency from ~60s to <1s
+- Reduce server load significantly
+
+---
+
+### 2. SyncMapping Table (Decoupling Strategy)
+
+**Decision:** Use separate `SyncMapping` table instead of adding `external_id` directly to domain entities
+
+**Rationale:**
+```typescript
+// ❌ Approach A: Direct coupling
+@Entity()
+export class TodoList {
+  @Column()
+  external_id: string;  // Pollutes domain model
+}
+
+// ✅ Approach B: SyncMapping (chosen)
+@Entity()
+export class SyncMapping {
+  entityType: 'TodoList' | 'TodoItem';
+  localId: number;
+  externalId: string;
+  externalSystem: 'external-api';
+}
+```
+
+**Benefits:**
+- ✅ **Zero coupling**: Domain entities remain clean, no infrastructure details
+- ✅ **Extensibility**: Can sync with multiple external systems (Google Tasks, Notion, etc.)
+- ✅ **Separation of Concerns**: Sync logic isolated from business logic
+- ✅ **Easy to remove**: Delete SyncMapping table to disable sync entirely
+- ✅ **Audit trail**: Track when each entity was last synced, error states, retry counts
+
+**Trade-offs:**
+- ⚠️ Queries require JOIN: `SELECT * FROM todo_list JOIN sync_mapping ...`
+- ⚠️ Slightly more code: Need SyncMappingService for lookups
+- ✅ Performance: With proper indexes, lookups are O(1) regardless
+
+**Indexes created:**
+```sql
+CREATE UNIQUE INDEX idx_mapping_local
+  ON sync_mapping(entity_type, local_id, external_system);
+
+CREATE UNIQUE INDEX idx_mapping_external
+  ON sync_mapping(external_system, external_id);
+```
+
+---
+
+### 3. Conflict Resolution Strategy
+
+**Decision:** Last-Write-Wins (LWW) based on `updated_at` timestamp
+
+**Algorithm:**
+```typescript
+function resolveConflict(local, external) {
+  if (external.updated_at > local.updated_at) {
+    return 'use_external';  // External version wins
+  }
+  return 'keep_local';  // Local version wins
+}
+```
+
+**Rationale:**
+- Simple and predictable behavior
+- Works with available data (both APIs have `updated_at`)
+- No complex merge logic required
+- Commonly used pattern in distributed systems
+
+**Limitations (Acceptable for this challenge):**
+- ❌ Can lose concurrent updates:
+  ```
+  T=0: Local: { name: "Shopping", completed: false }
+  T=1: User A (local): Sets completed = true
+  T=2: User B (external): Changes name = "Grocery"
+  T=3: Sync: Only User B's change survives (LWW overwrites User A)
+  ```
+- ❌ No field-level merging (entire entity is replaced)
+- ❌ No conflict detection/notification to users
+
+**Better Alternatives (Out of Scope):**
+- **CRDT (Conflict-free Replicated Data Types)**: Automatic merge without conflicts
+  - Example: Automerge, Yjs
+  - Complexity: High, requires significant refactoring
+- **Event Sourcing**: Store all changes as events, can reconstruct any state
+  - Complexity: Very high, requires event store, projections
+- **Vector Clocks**: Detect concurrent modifications accurately
+  - Complexity: Medium, requires clock management
+- **Three-way Merge**: Like Git merge
+  - Requires storing "common ancestor" state
+
+**Why LWW is acceptable:**
+- Challenge emphasizes pragmatism over over-engineering
+- External API doesn't provide conflict detection mechanisms
+- Simpler to test and reason about
+- Can be upgraded to better strategy later if needed
+
+**Optimistic Locking Added:**
+```typescript
+@Entity()
+export class TodoList {
+  @VersionColumn()  // TypeORM increments on each update
+  version: number;
+}
+```
+- Detects concurrent modifications in local database
+- Prevents race conditions between workers
+- Workers can retry if version conflict occurs
+
+---
+
+### 4. Retry Strategy and Backoff
+
+**Decision:** Exponential backoff with different retry counts per queue
+
+**Configuration:**
+
+| Queue | Attempts | Backoff | Base Delay |
+|-------|----------|---------|------------|
+| **Inbound** (External → Local) | 3 | Exponential | 1s |
+| **Outbound** (Local → External) | 5 | Exponential | 2s |
+
+**Backoff Schedule:**
+
+```
+Inbound (3 attempts):
+  Attempt 1: 1s delay
+  Attempt 2: 2s delay
+  Attempt 3: 4s delay
+  → Total: ~7 seconds before giving up
+
+Outbound (5 attempts):
+  Attempt 1: 2s delay
+  Attempt 2: 4s delay
+  Attempt 3: 8s delay
+  Attempt 4: 16s delay
+  Attempt 5: 32s delay
+  → Total: ~62 seconds before giving up
+```
+
+**Rationale:**
+
+**Why fewer retries for Inbound?**
+- If inbound job fails, the next polling cycle (60s) will retry anyway
+- No data loss: external API still has the data
+- Fail fast and let polling handle it
+
+**Why more retries for Outbound?**
+- **Critical**: If outbound fails, user's local change could be lost
+- User expects their changes to propagate
+- Higher stakes: prefer retrying longer before giving up
+
+**Why Exponential Backoff?**
+1. **Transient failures recover**: If external API is temporarily down (deploy, restart), exponential backoff gives it time to recover
+2. **Avoid death spiral**:
+   ```
+   Without backoff:
+   API crashes → 1000 clients retry immediately → API overwhelmed → crashes again
+
+   With exponential backoff:
+   API crashes → Clients retry at 1s, 2s, 4s, 8s... → Load spreads over time → API recovers
+   ```
+3. **Industry standard**: Used by AWS, Google Cloud, Stripe, etc.
+
+**Retry Conditions:**
+
+```typescript
+// Retry on these HTTP status codes:
+- 408 Request Timeout
+- 429 Too Many Requests (rate limiting)
+- 500 Internal Server Error
+- 502 Bad Gateway
+- 503 Service Unavailable
+- 504 Gateway Timeout
+
+// DO NOT retry on:
+- 400 Bad Request (client error, won't fix itself)
+- 401 Unauthorized (need to fix credentials)
+- 403 Forbidden (permission issue)
+- 404 Not Found (entity doesn't exist)
+- 422 Unprocessable Entity (validation error)
+```
+
+**Dead Letter Queue (DLQ):**
+
+After exhausting all retries, jobs move to Dead Letter Queue for:
+- Manual review via logs
+- Alerting (future: email, Slack, PagerDuty)
+- Potential manual retry
+- Root cause analysis
+
+Example DLQ entry:
+```json
+{
+  "jobId": "PUSH_UPDATE_LIST-5",
+  "operation": "PUSH_UPDATE_LIST",
+  "payload": { "id": 5, "name": "Shopping" },
+  "error": "External API returned 500",
+  "attempts": 5,
+  "lastAttemptedAt": "2024-01-20T10:05:32Z",
+  "stackTrace": "..."
+}
+```
+
+---
+
+### 5. Checksum Optimization
+
+**Decision:** Use MD5 checksums to avoid unnecessary synchronization
+
+**Algorithm:**
+```typescript
+function calculateChecksum(entity: TodoList): string {
+  // Only include business fields (exclude IDs, sync timestamps)
+  const relevantData = {
+    name: entity.name,
+    items: entity.items.map(i => ({
+      description: i.description,
+      completed: i.done
+    }))
+  };
+
+  // Serialize with sorted keys for consistency
+  const serialized = JSON.stringify(relevantData, Object.keys(relevantData).sort());
+
+  // MD5 hash (fast, good enough for non-cryptographic use)
+  return crypto.createHash('md5').update(serialized).digest('hex');
+}
+```
+
+**Usage:**
+```typescript
+async processExternalList(externalList) {
+  const mapping = await findMapping(externalList.id);
+
+  const currentChecksum = calculateChecksum(externalList);
+
+  if (currentChecksum === mapping.checksum) {
+    // No changes, skip processing
+    return;
+  }
+
+  // Changed, enqueue for sync
+  await inboundQueue.add({ ... });
+}
+```
+
+**Benefits:**
+- ✅ **Performance**: O(1) comparison instead of O(n) field-by-field
+- ✅ **Reduced writes**: Skip unchanged entities (important for large datasets)
+- ✅ **Reduced queue jobs**: Don't enqueue unnecessary work
+- ✅ **API call optimization**: Meets "minimize API calls" requirement
+
+**Why MD5 (not SHA-256)?**
+- ✅ Faster computation
+- ✅ Sufficient uniqueness for this use case (collision probability negligible)
+- ❌ Not cryptographically secure (but we don't need security here)
+- ✅ Built-in to Node.js crypto module
+
+**Collision Risk:**
+```
+With MD5 (128 bits):
+- Probability of collision: ~1 in 2^64 for random data
+- For 1 million TodoLists: effectively zero chance
+- Not using for security, just change detection
+```
+
+---
+
+### 6. Job Deduplication
+
+**Problem:** Same entity might be queued multiple times with different data
+
+**Scenario:**
+```
+T=0: User updates TodoItem #5 → Enqueue job #1
+T=1: User updates TodoItem #5 again → Enqueue job #2
+T=2: Polling detects external change for TodoItem #5 → Enqueue job #3
+
+Problem: 3 jobs in queue for same entity with different data
+```
+
+**Solution:** Use unique `jobId` based on entity
+
+```typescript
+async enqueueOutbound(operation: string, entity: TodoItem) {
+  const jobId = `${operation}-TodoItem-${entity.id}`;
+
+  await outboundQueue.add(operation, { entity }, {
+    jobId: jobId,  // ← Bull replaces existing job with same ID
+    removeOnComplete: true,
+    removeOnFail: false,
+  });
+}
+```
+
+**Behavior:**
+- If Job #1 (jobId="UPDATE-TodoItem-5") is pending
+- And Job #2 (jobId="UPDATE-TodoItem-5") is enqueued
+- Bull **replaces** Job #1 with Job #2 (latest data wins)
+- Only processes once with latest state
+
+**Combined with Optimistic Locking:**
+```typescript
+@Entity()
+export class TodoItem {
+  @VersionColumn()  // Auto-increments on update
+  version: number;
+}
+
+// Worker processing:
+try {
+  await todoItemRepo.save(entity);  // Fails if version changed
+} catch (OptimisticLockError) {
+  // Reload entity and retry with fresh data
+  const fresh = await todoItemRepo.findOne(entity.id);
+  await todoItemRepo.save(fresh);
+}
+```
+
+---
+
+## Edge Cases Handled
+
+### 1. Concurrent Deletes
+
+**Scenario:**
+```
+Local: User deletes TodoList #5
+External: Another user deletes same list
+```
+
+**Handling:**
+- Outbound worker attempts DELETE → receives 404
+- 404 is success condition (entity already doesn't exist)
+- Mark as synced, no retry needed
+
+```typescript
+try {
+  await externalApi.deleteTodoList(externalId);
+} catch (error) {
+  if (error.status === 404) {
+    // Already deleted, that's fine
+    return 'success';
+  }
+  throw error;  // Other errors still fail
+}
+```
+
+### 2. Simultaneous Creation
+
+**Scenario:**
+```
+T=0: User creates "Shopping List" locally
+T=1: User creates "Shopping List" in external system
+```
+
+**Handling:**
+- Both creations succeed (different IDs)
+- Result: Two "Shopping List" entries exist
+- **Not a bug**: They are genuinely different lists (different IDs, different data)
+- Alternative would require "smart deduplication" by name (complex, error-prone)
+
+**Documented as Limitation:**
+- Users responsible for not creating duplicates
+- Future: Could add "search for similar names" before creating
+
+### 3. External API Unavailable for Extended Period
+
+**Scenario:**
+```
+External API down for 2 hours
+Local users make 100 changes
+```
+
+**Handling:**
+1. Outbound jobs fail, retry with backoff
+2. After 5 attempts (~62s), move to DLQ
+3. All 100 changes accumulate in DLQ
+4. When API recovers:
+   - Option A: Manual retry from DLQ
+   - Option B: Full reconciliation sync (compare all entities)
+
+**Future Improvement:**
+```typescript
+// Scheduled reconciliation job (daily)
+@Cron('0 0 2 * * *')  // 2 AM daily
+async fullReconciliation() {
+  // Compare all local entities with external
+  // Sync any that diverged
+  // Useful for recovering from extended outages
+}
+```
+
+### 4. Partial Batch Failures
+
+**Scenario:**
+```
+TodoList has 10 items
+Inbound worker syncs list + items
+Item #5 fails to sync (validation error)
+```
+
+**Handling:**
+- Process items individually (not in batch)
+- Each item is separate job in queue
+- Item #5 fails and retries independently
+- Other 9 items succeed
+- Partial sync is acceptable (eventually consistent)
+
+### 5. Clock Skew
+
+**Scenario:**
+```
+Local server: 10:00:00 AM
+External server: 9:59:30 AM (30s behind)
+
+Local update at 10:00:00
+External update at 9:59:45 (actually 10:00:15 in real time)
+
+LWW thinks local is newer, but external was actually later
+```
+
+**Mitigation:**
+- Accept that timestamp-based LWW has this limitation
+- Most systems use NTP to keep clocks synchronized (±1s)
+- For this challenge, document as acceptable limitation
+
+**Better Alternative (Out of Scope):**
+- Vector clocks (Lamport timestamps)
+- Hybrid logical clocks
+- Requires both systems to coordinate
+
+---
+
+## Assumptions
+
+1. **External API Availability:**
+   - External API may be temporarily unavailable (handled with retries)
+   - External API eventually becomes available (no permanent outages)
+   - External API respects standard HTTP semantics
+
+2. **Timestamp Reliability:**
+   - `updated_at` timestamps are accurate and monotonically increasing
+   - Clock skew between systems is minimal (<5 seconds)
+   - Timestamps are in ISO 8601 format and timezone-aware
+
+3. **Uniqueness of `source_id`:**
+   - Each system instance has unique `SOURCE_SYSTEM_ID` environment variable
+   - `source_id` format: `{SOURCE_SYSTEM_ID}-{entity_type}-{local_id}`
+   - No collisions between different instances
+
+4. **Network Reliability:**
+   - Network issues are transient (handled with retries)
+   - No persistent network partitions
+   - HTTP timeouts set appropriately (10 seconds)
+
+5. **Data Volume:**
+   - Dataset is reasonably sized (thousands, not millions of entities)
+   - Polling entire dataset every 60s is acceptable
+   - If scaling needed, implement pagination (external API doesn't currently support)
+
+6. **User Behavior:**
+   - Users don't expect real-time sync (<1s latency)
+   - 60-second delay is acceptable for this use case
+   - Users won't rapidly toggle same field back and forth
+
+---
+
+## Areas for Future Improvement
+
+### 1. Webhook Support (High Priority)
+
+**Proposal to External API Team:**
+```yaml
+# New endpoint
+POST /webhooks
+{
+  "url": "https://my-api.com/sync/webhook",
+  "events": [
+    "todolist.created",
+    "todolist.updated",
+    "todolist.deleted",
+    "todoitem.updated",
+    "todoitem.deleted"
+  ],
+  "secret": "webhook-signing-secret"
+}
+
+# Webhook payload
+POST https://my-api.com/sync/webhook
+{
+  "event": "todolist.updated",
+  "data": { ... },
+  "timestamp": "2024-01-20T10:00:00Z"
+}
+```
+
+**Benefits:**
+- ✅ Reduce latency from ~60s to <1s
+- ✅ Eliminate polling overhead (reduces load by ~95%)
+- ✅ Real-time user experience
+- ✅ Industry standard (GitHub, Stripe, Shopify all use webhooks)
+
+### 2. Incremental Sync
+
+**Proposal:**
+```yaml
+# Modified endpoint
+GET /todolists?updated_since=2024-01-20T10:00:00Z
+
+# Returns only entities modified since timestamp
+```
+
+**Benefits:**
+- ✅ Reduce payload size (only changed entities)
+- ✅ Faster processing (skip unchanged entities earlier)
+- ✅ Better for large datasets
+
+### 3. Batch Operations
+
+**Proposal:**
+```yaml
+# New endpoint
+POST /todolists/batch
+{
+  "operations": [
+    { "op": "create", "data": { "name": "Shopping" } },
+    { "op": "update", "id": "abc-123", "data": { "name": "Grocery" } },
+    { "op": "delete", "id": "xyz-789" }
+  ]
+}
+
+# Response
+{
+  "results": [
+    { "status": "success", "id": "new-id-456" },
+    { "status": "success", "id": "abc-123" },
+    { "status": "success", "id": "xyz-789" }
+  ]
+}
+```
+
+**Benefits:**
+- ✅ Reduce API calls from N to 1
+- ✅ Atomic operations (all succeed or all fail)
+- ✅ Better performance for burst changes
+
+### 4. ETags / Conditional Requests
+
+**Proposal:**
+```yaml
+# Response includes ETag
+GET /todolists/abc-123
+ETag: "v2-hash-abc123"
+{ "id": "abc-123", "name": "Shopping" }
+
+# Client caches and uses If-None-Match
+GET /todolists/abc-123
+If-None-Match: "v2-hash-abc123"
+
+# If unchanged, server returns 304 Not Modified (no body)
+304 Not Modified
+
+# If changed, server returns 200 with new data
+200 OK
+ETag: "v2-hash-xyz789"
+{ "id": "abc-123", "name": "Grocery Shopping" }
+```
+
+**Benefits:**
+- ✅ Save bandwidth (304 responses have no body)
+- ✅ Save processing (detect changes at HTTP layer)
+- ✅ HTTP standard (all clients/proxies understand)
+
+### 5. Better Conflict Resolution
+
+**Options:**
+
+**Operational Transform (OT):**
+- Used by Google Docs
+- Complex but allows real-time collaboration
+
+**CRDT (Conflict-free Replicated Data Types):**
+- Automerge library
+- Automatic conflict resolution at field level
+- Complexity: requires refactoring data model
+
+**Three-way Merge:**
+- Store "base" version (common ancestor)
+- Detect concurrent changes
+- Merge automatically when possible, flag conflicts otherwise
+
+### 6. Observability Improvements
+
+**Metrics to Track:**
+```typescript
+- sync.poll.duration_ms (histogram)
+- sync.poll.lists_fetched (gauge)
+- sync.poll.changes_detected (counter)
+- sync.queue.inbound.size (gauge)
+- sync.queue.outbound.size (gauge)
+- sync.queue.dlq.size (gauge)
+- sync.worker.job.duration_ms (histogram)
+- sync.worker.job.success (counter)
+- sync.worker.job.failure (counter)
+- sync.api.request.duration_ms (histogram)
+- sync.api.request.errors (counter by status code)
+```
+
+**Dashboards:**
+- Grafana dashboard showing sync health
+- Alert if DLQ size > 100
+- Alert if sync lag > 5 minutes
+
+**Tracing:**
+- Distributed tracing with OpenTelemetry
+- Track request flow: Local API → Queue → Worker → External API
+- Identify bottlenecks
+
+---
+
+## Technology Choices
+
+### Why Bull (Job Queue)?
+
+**Alternatives Considered:**
+- **BullMQ**: Newer version of Bull, faster but less mature
+- **Agenda**: MongoDB-based, we use Postgres
+- **RabbitMQ**: More complex, overkill for this use case
+- **AWS SQS**: Cloud service, requires AWS account (costs money)
+- **Manual EventEmitter**: No persistence, lose jobs on restart
+
+**Bull Chosen Because:**
+- ✅ Redis-based (can run in Docker for free)
+- ✅ Mature and stable (used in production by many companies)
+- ✅ Built-in retry logic with backoff
+- ✅ NestJS integration (`@nestjs/bull`)
+- ✅ UI dashboard available (Bull Board - optional)
+- ✅ Job persistence (survive app restarts)
+
+### Why MD5 for Checksums?
+
+**Alternatives:**
+- **CRC32**: Faster but higher collision rate
+- **SHA-256**: More secure but slower, unnecessary for this use case
+- **SHA-1**: Deprecated for security, but fine for checksums
+
+**MD5 Chosen Because:**
+- ✅ Fast enough (microseconds per hash)
+- ✅ Low collision probability for our dataset size
+- ✅ Built-in to Node.js (no dependencies)
+- ❌ Not cryptographically secure (acceptable, we're not doing crypto)
+
+### Why Prism for Mock Server?
+
+**Alternatives:**
+- **Swagger UI Mock**: Limited functionality
+- **json-server**: Requires manual configuration
+- **Manual NestJS controller**: More work, need to maintain
+
+**Prism Chosen Because:**
+- ✅ Reads OpenAPI YAML directly
+- ✅ Auto-generates realistic responses
+- ✅ Validates requests against schema
+- ✅ No code needed
+- ✅ Used by Stoplight (reputable company)
+
+---
+
+## Testing Strategy
+
+### Unit Tests
+
+**Coverage Target:** >80%
+
+**Key Tests:**
+```typescript
+// sync.service.spec.ts
+- pullFromExternal() enqueues CREATE for new entity
+- pullFromExternal() enqueues UPDATE for changed entity (checksum differs)
+- pullFromExternal() skips unchanged entity (checksum same)
+- pushToExternal() uses correct jobId for deduplication
+
+// conflict-resolution.service.spec.ts
+- resolveConflict() chooses external when external.updated_at > local
+- resolveConflict() chooses local when local.updated_at > external
+- resolveConflict() handles invalid timestamps
+
+// checksum.service.spec.ts
+- calculate() returns same hash for same data
+- calculate() returns different hash when data changes
+- calculate() ignores irrelevant fields (IDs, timestamps)
+- calculate() handles nested items array
+
+// workers/*.spec.ts
+- Worker processes CREATE job successfully
+- Worker retries on transient error
+- Worker moves to DLQ after max retries
+- Worker handles 404 as success for DELETE
+```
+
+### Integration Tests
+
+**Setup:** Test containers (Docker)
+```typescript
+beforeAll(async () => {
+  // Start containers:
+  postgres = await new PostgreSqlContainer().start();
+  redis = await new RedisContainer().start();
+  prism = await new GenericContainer('stoplight/prism')
+    .withCommand(['mock', '/api.yaml'])
+    .withBindMount('./docs/external-api.yaml', '/api.yaml')
+    .start();
+});
+```
+
+**Test Scenarios:**
+```typescript
+// Full sync flow
+it('should sync new list from external to local', async () => {
+  // 1. Create list in Prism
+  await prismClient.post('/todolists', { name: 'Test' });
+
+  // 2. Trigger polling
+  await syncService.pullFromExternal();
+
+  // 3. Wait for worker
+  await sleep(2000);
+
+  // 4. Verify exists locally
+  const local = await todoListRepo.findOne({ where: { name: 'Test' } });
+  expect(local).toBeDefined();
+
+  // 5. Verify mapping created
+  const mapping = await syncMappingRepo.findOne({ where: { localId: local.id } });
+  expect(mapping.externalId).toBe('...');
+});
+
+it('should push new local list to external', async () => {
+  // 1. Create locally
+  const response = await request(app).post('/todolists').send({ name: 'Local' });
+
+  // 2. Wait for worker
+  await sleep(2000);
+
+  // 3. Verify exists in Prism
+  const external = await prismClient.get('/todolists');
+  expect(external.data.find(l => l.source_id.includes('Local'))).toBeDefined();
+});
+
+it('should handle conflict with LWW', async () => {
+  // 1. Create entity in both systems with different timestamps
+  // 2. Trigger sync
+  // 3. Verify newer version won
+});
+
+it('should retry and succeed after transient failure', async () => {
+  // 1. Make Prism return 503
+  // 2. Enqueue job
+  // 3. Verify retries
+  // 4. Make Prism return 200
+  // 5. Verify eventual success
+});
+```
+
+---
+
+## Performance Considerations
+
+### Expected Load
+
+**Assumptions:**
+- 1,000 TodoLists
+- Average 5 items per list = 5,000 TodoItems
+- 100 updates/day across both systems
+
+**Polling Overhead:**
+- Every 60s: Fetch 1,000 lists with items
+- Payload size: ~500 KB (assuming 500 bytes per list)
+- Checksum comparison: ~1,000 checksums × 1ms = 1 second
+- Queue jobs: ~10 changes detected per poll = 10 jobs/minute
+
+**Database Queries:**
+- Polling: 1 query to fetch all SyncMappings (~1,000 rows)
+- Per job: 2-3 queries (find mapping, update entity, update mapping)
+- Total: ~30 queries/minute (very low load)
+
+**Redis Load:**
+- Queue operations: ~10 jobs/minute
+- Minimal memory: Each job ~1 KB = 10 KB/minute
+
+**Scaling:**
+- Current design handles 10,000 entities easily
+- For 100,000+ entities: Add pagination to polling
+- For 1M+ entities: Move to webhook-based sync
+
+### Optimizations Implemented
+
+1. **Checksum-based Skip:** Avoid processing 90%+ of entities (no changes)
+2. **Job Deduplication:** Avoid processing same entity multiple times
+3. **Database Indexes:** O(1) lookup for SyncMapping
+4. **Batch Fetching:** Single API call fetches all entities (not N+1)
+5. **Remove on Complete:** Don't store completed jobs in Redis (save memory)
+
+---
+
+## Security Considerations
+
+### Authentication
+
+**Current:** External API has no authentication (per OpenAPI spec)
+
+**Future:**
+```typescript
+// If API adds auth
+const apiConfig = new Configuration({
+  basePath: config.baseUrl,
+  apiKey: process.env.EXTERNAL_API_KEY,
+  // or
+  accessToken: await getOAuthToken(),
+});
+```
+
+### Data Privacy
+
+- No PII (Personally Identifiable Information) in TodoLists
+- Logs don't include sensitive data
+- Connection to external API should use HTTPS in production
+
+### Rate Limiting
+
+**Self-imposed limits:**
+```typescript
+// Prevent hammering external API
+const rateLimiter = new RateLimiterRedis({
+  points: 100,  // 100 requests
+  duration: 60, // per 60 seconds
+});
+
+await rateLimiter.consume(1);  // Before each API call
+```
+
+---
+
+## Deployment Considerations
+
+### Environment-Specific Config
+
+```bash
+# Development
+EXTERNAL_API_BASE_URL=http://prism:4010
+SYNC_POLL_INTERVAL_CRON=0 * * * * *  # Every minute
+
+# Staging
+EXTERNAL_API_BASE_URL=https://staging-api.external.com
+SYNC_POLL_INTERVAL_CRON=0 */5 * * * *  # Every 5 minutes
+
+# Production
+EXTERNAL_API_BASE_URL=https://api.external.com
+SYNC_POLL_INTERVAL_CRON=0 */10 * * * *  # Every 10 minutes
+```
+
+### Health Checks
+
+```typescript
+@Get('/health')
+async healthCheck() {
+  return {
+    status: 'ok',
+    redis: await this.checkRedis(),
+    database: await this.checkDatabase(),
+    externalApi: await this.checkExternalApi(),
+    queues: {
+      inbound: await this.inboundQueue.getJobCounts(),
+      outbound: await this.outboundQueue.getJobCounts(),
+      dlq: await this.dlq.getJobCounts(),
+    },
+  };
+}
+```
+
+### Monitoring
+
+**Logs to Monitor:**
+- Sync errors (anything in DLQ)
+- High retry counts
+- Slow API responses (>2s)
+- Polling failures
+
+**Alerts to Set:**
+- DLQ size > 100
+- External API error rate > 10%
+- Sync lag > 5 minutes
+- Redis/Postgres connection failures
+
+---
+
+## Conclusion
+
+This synchronization implementation balances **pragmatism with production-readiness**. While not perfect (no system is), it:
+
+- ✅ Meets all functional requirements
+- ✅ Handles failures gracefully
+- ✅ Optimizes for performance
+- ✅ Uses industry-standard patterns
+- ✅ Remains simple and maintainable
+- ✅ Documents limitations and trade-offs
+- ✅ Provides clear path for future improvements
+
+The design prioritizes **reliability over real-time sync** (acceptable given external API limitations) and **simplicity over complex conflict resolution** (appropriate for challenge scope).
+
+All trade-offs are intentional and documented. The system is production-ready for the expected load and can scale with suggested improvements.

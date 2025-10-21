@@ -1,0 +1,1258 @@
+# Plan de Implementación - Sistema de Sincronización Bidireccional
+
+## Arquitectura General
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    ARQUITECTURA                          │
+├─────────────────────────────────────────────────────────┤
+│                                                          │
+│  ┌──────────────┐         ┌──────────────┐             │
+│  │ API Local    │◄────────┤ Sync Engine  │             │
+│  │ (NestJS)     │────────►│              │             │
+│  └──────────────┘         └──────┬───────┘             │
+│                                   │                      │
+│                          ┌────────┴────────┐            │
+│                          │                 │            │
+│                   ┌──────▼──────┐  ┌──────▼──────┐     │
+│                   │ Inbound     │  │ Outbound    │     │
+│                   │ Queue       │  │ Queue       │     │
+│                   │ (Bull)      │  │ (Bull)      │     │
+│                   └──────┬──────┘  └──────┬──────┘     │
+│                          │                 │            │
+│                   ┌──────▼──────┐  ┌──────▼──────┐     │
+│                   │ Pull Worker │  │ Push Worker │     │
+│                   └──────┬──────┘  └──────┬──────┘     │
+│                          │                 │            │
+│                          └────────┬────────┘            │
+│                                   │                      │
+│                          ┌────────▼────────┐            │
+│                          │ External API    │            │
+│                          │ (HTTP Client)   │            │
+│                          └─────────────────┘            │
+└─────────────────────────────────────────────────────────┘
+```
+
+## Stack Tecnológico
+
+```json
+{
+  "dependencies": {
+    "@nestjs/bull": "^10.0.0",
+    "bull": "^4.11.0",
+    "@nestjs/schedule": "^4.0.0",
+    "@nestjs/axios": "^4.0.1",
+    "axios": "^1.7.9",
+    "axios-retry": "^4.0.0",
+    "@nestjs/winston": "^1.9.4",
+    "winston": "^3.11.0",
+    "ioredis": "^5.3.0"
+  },
+  "devDependencies": {
+    "@stoplight/prism-cli": "^5.5.0"
+  }
+}
+```
+
+## Servicios Docker
+
+```yaml
+services:
+  app:         # NestJS application
+  postgres:    # Base de datos principal
+  redis:       # Bull queues y caching
+  prism:       # Mock server de API externa (desarrollo)
+```
+
+---
+
+## Fase 1: Infraestructura Base
+
+### 1.1 Actualizar docker-compose-v2.yml
+
+**Agregar servicio Redis:**
+```yaml
+redis:
+  image: redis:7-alpine
+  container_name: todo-redis
+  ports:
+    - "6379:6379"
+  volumes:
+    - redis_data:/data
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+  restart: unless-stopped
+  networks:
+    - nestjs-network
+```
+
+**Agregar servicio Prism (Mock Server):**
+```yaml
+prism:
+  image: stoplight/prism:latest
+  container_name: external-api-mock
+  working_dir: /workspace
+  command: mock -h 0.0.0.0 /workspace/docs/external-api.yaml
+  volumes:
+    - .:/workspace
+  ports:
+    - "4010:4010"
+  networks:
+    - nestjs-network
+  restart: unless-stopped
+```
+
+**Actualizar volúmenes:**
+```yaml
+volumes:
+  postgres_data:
+  redis_data:
+```
+
+### 1.2 Actualizar package.json
+
+**Instalar dependencias:**
+```bash
+npm install @nestjs/bull bull @nestjs/schedule axios-retry @nestjs/winston winston ioredis
+npm install -D @stoplight/prism-cli
+```
+
+**Agregar scripts:**
+```json
+{
+  "scripts": {
+    "mock:external": "prism mock docs/external-api.yaml",
+    "docker:dev": "docker-compose -f docker-compose-v2.yml up",
+    "docker:logs:sync": "docker-compose -f docker-compose-v2.yml logs -f app | grep 'SyncService\\|Worker'"
+  }
+}
+```
+
+### 1.3 Actualizar entidades existentes
+
+**NOTA IMPORTANTE:** No agregar `external_id` directamente a las entidades.
+En su lugar, usar tabla de mapeo `SyncMapping` (ver Fase 1.4).
+
+**Agregar solo estos campos a TodoList y TodoItem:**
+```typescript
+// Campos para tracking de sincronización
+@Column({ type: 'timestamp', nullable: true })
+last_synced_at: Date | null;
+
+@Column({ nullable: true })
+source_id: string; // ID que identifica esta instancia del sistema
+```
+
+### 1.4 Crear entidad SyncMapping
+
+**Propósito:** Desacoplar entidades de dominio del sistema externo.
+
+```typescript
+@Entity()
+export class SyncMapping {
+  @PrimaryGeneratedColumn()
+  id: number;
+
+  @Column()
+  entityType: 'TodoList' | 'TodoItem';
+
+  @Column()
+  localId: number;
+
+  @Column({ default: 'external-api' })
+  externalSystem: string; // Permite múltiples sistemas en el futuro
+
+  @Column()
+  externalId: string;
+
+  @Column({ nullable: true })
+  checksum: string; // MD5 hash del estado de la entidad
+
+  @Column({ type: 'timestamp' })
+  lastSyncedAt: Date;
+
+  @Column({ default: 'synced' })
+  syncStatus: 'synced' | 'pending' | 'error' | 'conflict';
+
+  @Column({ type: 'text', nullable: true })
+  errorMessage: string;
+
+  @Column({ default: 0 })
+  retryCount: number;
+
+  // Índices para performance
+  @Index(['entityType', 'localId', 'externalSystem'], { unique: true })
+  @Index(['externalSystem', 'externalId'], { unique: true })
+}
+```
+
+**Ventajas de este approach:**
+- ✅ Cero acoplamiento en entidades de dominio
+- ✅ Soporta múltiples sistemas externos
+- ✅ Auditoría completa de sincronización
+- ✅ Fácil de eliminar si se discontinúa la sincronización
+
+---
+
+## Fase 2: Módulo de External API
+
+### 2.1 Crear estructura del módulo
+
+```
+src/external-api/
+├── external-api.module.ts
+├── external-api.service.ts
+├── external-api.config.ts
+├── interfaces/
+│   ├── external-todo-list.interface.ts
+│   └── external-todo-item.interface.ts
+└── exceptions/
+    └── external-api.exception.ts
+```
+
+### 2.2 Definir interfaces basadas en OpenAPI spec
+
+**external-todo-list.interface.ts:**
+```typescript
+export interface ExternalTodoList {
+  id: string;
+  source_id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  items: ExternalTodoItem[];
+}
+
+export interface CreateExternalListDto {
+  source_id: string;
+  name: string;
+  items?: CreateExternalItemDto[];
+}
+
+export interface UpdateExternalListDto {
+  name?: string;
+  items?: ExternalTodoItem[];
+}
+```
+
+**external-todo-item.interface.ts:**
+```typescript
+export interface ExternalTodoItem {
+  id: string;
+  source_id: string;
+  description: string;
+  completed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateExternalItemDto {
+  source_id: string;
+  description: string;
+  completed?: boolean;
+}
+
+export interface UpdateExternalItemDto {
+  description?: string;
+  completed?: boolean;
+}
+```
+
+### 2.3 external-api.module.ts
+
+```typescript
+import { Module } from '@nestjs/common';
+import { HttpModule } from '@nestjs/axios';
+import { ConfigModule } from '@nestjs/config';
+import { ExternalApiService } from './external-api.service';
+import externalApiConfig from './external-api.config';
+
+@Module({
+  imports: [
+    ConfigModule.forFeature(externalApiConfig),
+    HttpModule.register({
+      timeout: 10000,
+      maxRedirects: 5,
+    }),
+  ],
+  providers: [ExternalApiService],
+  exports: [ExternalApiService],
+})
+export class ExternalApiModule {}
+```
+
+### 2.4 external-api.service.ts
+
+**Service que hace llamadas HTTP directas usando HttpService:**
+- Retry logic (exponential backoff)
+- Logging estructurado
+- Error handling centralizado
+- Configuración de base URL
+
+```typescript
+import { HttpService } from '@nestjs/axios';
+import { Injectable, Logger, Inject } from '@nestjs/common';
+import { ConfigType } from '@nestjs/config';
+import { firstValueFrom } from 'rxjs';
+import { AxiosError } from 'axios';
+import axiosRetry from 'axios-retry';
+import externalApiConfig from './external-api.config';
+import { ExternalTodoList, CreateExternalListDto, UpdateExternalListDto } from './interfaces/external-todo-list.interface';
+import { ExternalTodoItem, CreateExternalItemDto, UpdateExternalItemDto } from './interfaces/external-todo-item.interface';
+
+@Injectable()
+export class ExternalApiService {
+  private readonly logger = new Logger(ExternalApiService.name);
+  private readonly baseUrl: string;
+
+  constructor(
+    @Inject(externalApiConfig.KEY)
+    private config: ConfigType<typeof externalApiConfig>,
+    private httpService: HttpService,
+  ) {
+    this.baseUrl = this.config.baseUrl;
+    this.setupRetryLogic();
+  }
+
+  private setupRetryLogic() {
+    axiosRetry(this.httpService.axiosRef, {
+      retries: this.config.retryAttempts,
+      retryDelay: axiosRetry.exponentialDelay,
+      retryCondition: (error: AxiosError) => {
+        // Retry en errores de red o 408, 429, 500-504
+        return axiosRetry.isNetworkOrIdempotentRequestError(error) ||
+          [408, 429, 500, 502, 503, 504].includes(error.response?.status || 0);
+      },
+      onRetry: (retryCount, error) => {
+        this.logger.warn(`Retry attempt ${retryCount} for ${error.config?.url}`);
+      },
+    });
+  }
+
+  // TodoList endpoints
+  async getAllTodoLists(): Promise<ExternalTodoList[]> {
+    try {
+      this.logger.debug('Fetching all todo lists from external API');
+      const { data } = await firstValueFrom(
+        this.httpService.get<ExternalTodoList[]>(`${this.baseUrl}/lists`)
+      );
+      this.logger.log(`Fetched ${data.length} lists from external API`);
+      return data;
+    } catch (error) {
+      this.logger.error(`Failed to fetch todo lists: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async getTodoList(id: string): Promise<ExternalTodoList> {
+    try {
+      const { data } = await firstValueFrom(
+        this.httpService.get<ExternalTodoList>(`${this.baseUrl}/lists/${id}`)
+      );
+      return data;
+    } catch (error) {
+      this.logger.error(`Failed to fetch list ${id}: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async createTodoList(dto: CreateExternalListDto): Promise<ExternalTodoList> {
+    try {
+      this.logger.debug(`Creating list: ${dto.name}`);
+      const { data } = await firstValueFrom(
+        this.httpService.post<ExternalTodoList>(`${this.baseUrl}/lists`, dto)
+      );
+      this.logger.log(`Created list ${data.id} in external API`);
+      return data;
+    } catch (error) {
+      this.logger.error(`Failed to create list: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async updateTodoList(id: string, dto: UpdateExternalListDto): Promise<ExternalTodoList> {
+    try {
+      const { data } = await firstValueFrom(
+        this.httpService.put<ExternalTodoList>(`${this.baseUrl}/lists/${id}`, dto)
+      );
+      this.logger.log(`Updated list ${id} in external API`);
+      return data;
+    } catch (error) {
+      this.logger.error(`Failed to update list ${id}: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async deleteTodoList(id: string): Promise<void> {
+    try {
+      await firstValueFrom(
+        this.httpService.delete(`${this.baseUrl}/lists/${id}`)
+      );
+      this.logger.log(`Deleted list ${id} from external API`);
+    } catch (error) {
+      this.logger.error(`Failed to delete list ${id}: ${error.message}`);
+      throw error;
+    }
+  }
+
+  // TodoItem endpoints
+  async createTodoItem(listId: string, dto: CreateExternalItemDto): Promise<ExternalTodoItem> {
+    try {
+      const { data } = await firstValueFrom(
+        this.httpService.post<ExternalTodoItem>(`${this.baseUrl}/lists/${listId}/items`, dto)
+      );
+      this.logger.log(`Created item ${data.id} in list ${listId}`);
+      return data;
+    } catch (error) {
+      this.logger.error(`Failed to create item in list ${listId}: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async updateTodoItem(listId: string, itemId: string, dto: UpdateExternalItemDto): Promise<ExternalTodoItem> {
+    try {
+      const { data } = await firstValueFrom(
+        this.httpService.put<ExternalTodoItem>(`${this.baseUrl}/lists/${listId}/items/${itemId}`, dto)
+      );
+      this.logger.log(`Updated item ${itemId} in list ${listId}`);
+      return data;
+    } catch (error) {
+      this.logger.error(`Failed to update item ${itemId}: ${error.message}`);
+      throw error;
+    }
+  }
+
+  async deleteTodoItem(listId: string, itemId: string): Promise<void> {
+    try {
+      await firstValueFrom(
+        this.httpService.delete(`${this.baseUrl}/lists/${listId}/items/${itemId}`)
+      );
+      this.logger.log(`Deleted item ${itemId} from list ${listId}`);
+    } catch (error) {
+      this.logger.error(`Failed to delete item ${itemId}: ${error.message}`);
+      throw error;
+    }
+  }
+}
+```
+
+### 2.5 external-api.config.ts
+
+```typescript
+import { registerAs } from '@nestjs/config';
+
+export default registerAs('externalApi', () => ({
+  baseUrl: process.env.EXTERNAL_API_BASE_URL || 'http://localhost:4010',
+  timeout: parseInt(process.env.EXTERNAL_API_TIMEOUT || '10000', 10),
+  retryAttempts: parseInt(process.env.EXTERNAL_API_RETRY_ATTEMPTS || '5', 10),
+  retryDelay: parseInt(process.env.EXTERNAL_API_RETRY_DELAY || '2000', 10),
+}));
+```
+
+**Nota:** No necesitamos generar código con OpenAPI Generator. Usamos llamadas HTTP directas con `@nestjs/axios` y definimos las interfaces manualmente basándonos en la spec de OpenAPI.
+
+---
+
+## Fase 3: Sistema de Colas (Bull)
+
+### 3.1 Configurar Bull en AppModule
+
+```typescript
+import { BullModule } from '@nestjs/bull';
+
+@Module({
+  imports: [
+    BullModule.forRoot({
+      redis: {
+        host: process.env.REDIS_HOST || 'localhost',
+        port: parseInt(process.env.REDIS_PORT || '6379', 10),
+      },
+    }),
+    BullModule.registerQueue(
+      { name: 'inbound-queue' },
+      { name: 'outbound-queue' },
+    ),
+  ],
+})
+export class AppModule {}
+```
+
+### 3.2 Estructura de Jobs
+
+**Inbound Queue (External → Local):**
+```typescript
+interface InboundJob {
+  type: 'CREATE_LOCAL_LIST' | 'UPDATE_LOCAL_LIST' | 'DELETE_LOCAL_LIST' |
+        'CREATE_LOCAL_ITEM' | 'UPDATE_LOCAL_ITEM' | 'DELETE_LOCAL_ITEM';
+  externalData: ExternalTodoList | ExternalTodoItem;
+  externalId: string;
+  timestamp: Date;
+}
+```
+
+**Outbound Queue (Local → External):**
+```typescript
+interface OutboundJob {
+  type: 'PUSH_NEW_LIST' | 'PUSH_UPDATE_LIST' | 'PUSH_DELETE_LIST' |
+        'PUSH_NEW_ITEM' | 'PUSH_UPDATE_ITEM' | 'PUSH_DELETE_ITEM';
+  entityType: 'TodoList' | 'TodoItem';
+  localId: number;
+  localData: TodoList | TodoItem;
+  timestamp: Date;
+}
+```
+
+### 3.3 Configuración de Retry
+
+| Queue | Attempts | Backoff | Razón |
+|-------|----------|---------|-------|
+| Inbound | 3 | Exponencial (1s, 2s, 4s) | El próximo polling lo reintentará |
+| Outbound | 5 | Exponencial (2s, 4s, 8s, 16s, 32s) | Crítico, perdemos cambios del usuario |
+
+### 3.4 Job Deduplication
+
+**Estrategia:** Usar jobId único para evitar duplicados
+
+```typescript
+async enqueueOutbound(operation: string, entity: TodoItem) {
+  const jobId = `${operation}-${entity.constructor.name}-${entity.id}`;
+
+  await this.outboundQueue.add(
+    operation,
+    { entity },
+    {
+      jobId: jobId,  // Bull reemplaza job existente con mismo ID
+      removeOnComplete: true,
+      removeOnFail: false,
+      attempts: 5,
+      backoff: {
+        type: 'exponential',
+        delay: 2000,
+      },
+    }
+  );
+}
+```
+
+---
+
+## Fase 4: Workers
+
+### 4.1 Estructura
+
+```
+src/sync/workers/
+├── inbound.worker.ts
+├── inbound.worker.spec.ts
+├── outbound.worker.ts
+└── outbound.worker.spec.ts
+```
+
+### 4.2 inbound.worker.ts
+
+```typescript
+@Processor('inbound-queue')
+export class InboundWorker {
+  private readonly logger = new Logger(InboundWorker.name);
+
+  constructor(
+    private todoListService: TodoListsService,
+    private todoItemService: TodoItemService,
+    private syncMappingService: SyncMappingService,
+    private conflictResolver: ConflictResolutionService,
+  ) {}
+
+  @Process('CREATE_LOCAL_LIST')
+  async handleCreateList(job: Job<InboundJob>) {
+    const { externalData, externalId } = job.data;
+
+    this.logger.debug(`Processing CREATE_LOCAL_LIST: ${externalId}`);
+
+    try {
+      // 1. Verificar si ya existe mapping
+      const existing = await this.syncMappingService.findByExternalId(
+        'TodoList',
+        externalId,
+      );
+
+      if (existing) {
+        this.logger.warn(`List ${externalId} already exists locally`);
+        return;
+      }
+
+      // 2. Crear entidad local
+      const localList = await this.todoListService.create({
+        name: externalData.name,
+        source_id: externalData.source_id,
+      });
+
+      // 3. Crear items si existen
+      for (const item of externalData.items || []) {
+        const localItem = await this.todoItemService.create({
+          description: item.description,
+          done: item.completed,
+          todoListId: localList.id,
+        });
+
+        // Mapping para item
+        await this.syncMappingService.createMapping({
+          entityType: 'TodoItem',
+          localId: localItem.id,
+          externalId: item.id,
+          externalSystem: 'external-api',
+          checksum: this.calculateChecksum(localItem),
+        });
+      }
+
+      // 4. Crear mapping
+      await this.syncMappingService.createMapping({
+        entityType: 'TodoList',
+        localId: localList.id,
+        externalId: externalId,
+        externalSystem: 'external-api',
+        checksum: this.calculateChecksum(localList),
+      });
+
+      this.logger.log(`Created local list ${localList.id} from external ${externalId}`);
+    } catch (error) {
+      this.logger.error(`Failed to create local list: ${error.message}`, error.stack);
+      throw error; // Bull retry
+    }
+  }
+
+  @Process('UPDATE_LOCAL_LIST')
+  async handleUpdateList(job: Job<InboundJob>) {
+    // Similar con conflict resolution
+  }
+
+  @Process('DELETE_LOCAL_LIST')
+  async handleDeleteList(job: Job<InboundJob>) {
+    // Soft delete
+  }
+
+  private calculateChecksum(entity: TodoList | TodoItem): string {
+    // MD5 hash implementation
+  }
+}
+```
+
+### 4.3 outbound.worker.ts
+
+```typescript
+@Processor('outbound-queue')
+export class OutboundWorker {
+  private readonly logger = new Logger(OutboundWorker.name);
+
+  constructor(
+    private externalApiService: ExternalApiService,
+    private syncMappingService: SyncMappingService,
+    @InjectQueue('dead-letter-queue') private dlq: Queue,
+  ) {}
+
+  @Process('PUSH_NEW_LIST')
+  async handlePushNewList(job: Job<OutboundJob>) {
+    const { localId, localData } = job.data;
+
+    this.logger.debug(`Processing PUSH_NEW_LIST: local ID ${localId}`);
+
+    try {
+      // 1. Crear en API externa
+      const externalList = await this.externalApiService.createTodoList({
+        source_id: process.env.SOURCE_SYSTEM_ID || 'local-instance',
+        name: localData.name,
+        items: localData.todoItems?.map(item => ({
+          source_id: `${process.env.SOURCE_SYSTEM_ID}-item-${item.id}`,
+          description: item.description,
+          completed: item.done,
+        })) || [],
+      });
+
+      // 2. Crear mapping
+      await this.syncMappingService.createMapping({
+        entityType: 'TodoList',
+        localId: localId,
+        externalId: externalList.id,
+        externalSystem: 'external-api',
+        checksum: this.calculateChecksum(localData),
+      });
+
+      this.logger.log(`Pushed list ${localId} to external API as ${externalList.id}`);
+    } catch (error) {
+      this.logger.error(`Failed to push list ${localId}: ${error.message}`);
+
+      // Mover a DLQ si excede intentos
+      if (job.attemptsMade >= 5) {
+        await this.dlq.add('failed-outbound', {
+          originalJob: job.data,
+          error: error.message,
+          attempts: job.attemptsMade,
+          timestamp: new Date(),
+        });
+      }
+
+      throw error; // Bull retry
+    }
+  }
+
+  // ... otros handlers
+}
+```
+
+---
+
+## Fase 5: Servicio de Sincronización
+
+### 5.1 Estructura
+
+```
+src/sync/
+├── sync.module.ts
+├── sync.service.ts
+├── sync.service.spec.ts
+├── sync-mapping.entity.ts
+├── sync-mapping.service.ts
+├── workers/
+│   ├── inbound.worker.ts
+│   └── outbound.worker.ts
+├── strategies/
+│   ├── conflict-resolution.service.ts
+│   └── checksum.service.ts
+└── mappers/
+    ├── todo-list.mapper.ts
+    └── todo-item.mapper.ts
+```
+
+### 5.2 sync.service.ts - Polling Strategy
+
+```typescript
+@Injectable()
+export class SyncService {
+  private readonly logger = new Logger(SyncService.name);
+
+  constructor(
+    private externalApiService: ExternalApiService,
+    private syncMappingService: SyncMappingService,
+    private checksumService: ChecksumService,
+    @InjectQueue('inbound-queue') private inboundQueue: Queue,
+  ) {}
+
+  // Polling cada 60 segundos (configurable)
+  @Cron(CronExpression.EVERY_MINUTE)
+  async pullFromExternal() {
+    this.logger.debug('Starting pull from external API');
+
+    try {
+      const externalLists = await this.externalApiService.getAllTodoLists();
+
+      this.logger.log(`Fetched ${externalLists.length} lists from external API`);
+
+      for (const externalList of externalLists) {
+        await this.processExternalList(externalList);
+      }
+
+      this.logger.log('Pull completed successfully');
+    } catch (error) {
+      this.logger.error(`Pull failed: ${error.message}`, error.stack);
+    }
+  }
+
+  private async processExternalList(externalList: ExternalTodoList) {
+    // 1. Buscar mapping existente
+    const mapping = await this.syncMappingService.findByExternalId(
+      'TodoList',
+      externalList.id,
+    );
+
+    if (!mapping) {
+      // No existe localmente, crear
+      await this.inboundQueue.add('CREATE_LOCAL_LIST', {
+        type: 'CREATE_LOCAL_LIST',
+        externalData: externalList,
+        externalId: externalList.id,
+        timestamp: new Date(),
+      });
+      return;
+    }
+
+    // 2. Verificar si cambió usando checksum
+    const currentChecksum = this.checksumService.calculate(externalList);
+
+    if (currentChecksum !== mapping.checksum) {
+      // Cambió, actualizar
+      await this.inboundQueue.add('UPDATE_LOCAL_LIST', {
+        type: 'UPDATE_LOCAL_LIST',
+        externalData: externalList,
+        externalId: externalList.id,
+        timestamp: new Date(),
+      });
+    } else {
+      this.logger.debug(`List ${externalList.id} unchanged, skipping`);
+    }
+  }
+
+  // Método para encolar cambios locales
+  async pushToExternal(
+    operation: string,
+    entityType: 'TodoList' | 'TodoItem',
+    entity: TodoList | TodoItem,
+  ) {
+    const jobId = `${operation}-${entityType}-${entity.id}`;
+
+    await this.outboundQueue.add(
+      operation,
+      {
+        type: operation,
+        entityType: entityType,
+        localId: entity.id,
+        localData: entity,
+        timestamp: new Date(),
+      },
+      {
+        jobId: jobId,
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 2000 },
+      },
+    );
+  }
+}
+```
+
+### 5.3 Hooks en Controllers
+
+```typescript
+// todo_lists.controller.ts
+@Controller('todolists')
+export class TodoListsController {
+  constructor(
+    private todoListService: TodoListsService,
+    private syncService: SyncService,
+  ) {}
+
+  @Post()
+  async create(@Body() createDto: CreateTodoListDto) {
+    const todoList = await this.todoListService.create(createDto);
+
+    // Hook: Encolar para sincronización
+    await this.syncService.pushToExternal('PUSH_NEW_LIST', 'TodoList', todoList);
+
+    return todoList;
+  }
+
+  @Patch(':id')
+  async update(@Param('id') id: number, @Body() updateDto: UpdateTodoListDto) {
+    const todoList = await this.todoListService.update(id, updateDto);
+
+    // Hook: Encolar para sincronización
+    await this.syncService.pushToExternal('PUSH_UPDATE_LIST', 'TodoList', todoList);
+
+    return todoList;
+  }
+
+  @Delete(':id')
+  async delete(@Param('id') id: number) {
+    const todoList = await this.todoListService.findOne(id);
+    await this.todoListService.softDelete(id);
+
+    // Hook: Encolar para sincronización
+    await this.syncService.pushToExternal('PUSH_DELETE_LIST', 'TodoList', todoList);
+
+    return { deleted: true };
+  }
+}
+```
+
+---
+
+## Fase 6: Conflict Resolution
+
+### 6.1 conflict-resolution.service.ts
+
+**Estrategia: Last-Write-Wins (LWW) basado en `updated_at`**
+
+```typescript
+@Injectable()
+export class ConflictResolutionService {
+  private readonly logger = new Logger(ConflictResolutionService.name);
+
+  resolveConflict<T extends { updated_at: string | Date }>(
+    local: T,
+    external: T,
+  ): 'keep_local' | 'use_external' | 'manual_review' {
+    const localTime = new Date(local.updated_at);
+    const externalTime = new Date(external.updated_at);
+
+    if (isNaN(localTime.getTime()) || isNaN(externalTime.getTime())) {
+      this.logger.warn('Invalid timestamps, requires manual review');
+      return 'manual_review';
+    }
+
+    if (externalTime > localTime) {
+      this.logger.debug('External version is newer, using external');
+      return 'use_external';
+    } else if (localTime > externalTime) {
+      this.logger.debug('Local version is newer, keeping local');
+      return 'keep_local';
+    } else {
+      // Misma timestamp, no hacer nada
+      this.logger.debug('Timestamps equal, no conflict');
+      return 'keep_local';
+    }
+  }
+}
+```
+
+**Optimistic Locking en DB:**
+
+```typescript
+// Agregar a entidades
+@VersionColumn()
+version: number;
+
+// TypeORM automáticamente lanza error si hay conflicto
+// Los workers pueden capturar y reintentar
+```
+
+---
+
+## Fase 7: Checksum Service
+
+### 7.1 checksum.service.ts
+
+```typescript
+import { createHash } from 'crypto';
+
+@Injectable()
+export class ChecksumService {
+  calculate(entity: TodoList | TodoItem | ExternalTodoList | ExternalTodoItem): string {
+    // Extraer solo campos relevantes (excluir IDs, timestamps de sync)
+    const relevantData = this.extractRelevantFields(entity);
+
+    // Serializar con claves ordenadas para consistencia
+    const serialized = JSON.stringify(relevantData, Object.keys(relevantData).sort());
+
+    // MD5 hash
+    return createHash('md5').update(serialized).digest('hex');
+  }
+
+  private extractRelevantFields(entity: any): any {
+    if ('name' in entity) {
+      // TodoList
+      return {
+        name: entity.name,
+        items: entity.items?.map(i => ({
+          description: i.description,
+          completed: i.completed || i.done,
+        })) || [],
+      };
+    } else {
+      // TodoItem
+      return {
+        description: entity.description,
+        completed: entity.completed || entity.done,
+      };
+    }
+  }
+}
+```
+
+---
+
+## Fase 8: Configuración y Variables de Entorno
+
+### 8.1 Actualizar .env
+
+```bash
+# Database
+DB_HOST=postgres
+DB_PORT=5432
+DB_USERNAME=postgres
+DB_PASSWORD=postgres
+DB_DATABASE=nestjs_db
+
+# Redis
+REDIS_HOST=redis
+REDIS_PORT=6379
+
+# External API
+EXTERNAL_API_BASE_URL=http://prism:4010
+EXTERNAL_API_TIMEOUT=10000
+EXTERNAL_API_RETRY_ATTEMPTS=5
+EXTERNAL_API_RETRY_DELAY=2000
+
+# Sync Configuration
+SOURCE_SYSTEM_ID=local-instance-1
+SYNC_POLL_INTERVAL_CRON=0 * * * * *  # Cada minuto
+SYNC_ENABLE=true
+
+# Logging
+LOG_LEVEL=debug
+```
+
+### 8.2 Config Validation
+
+```typescript
+// src/config/validation.schema.ts
+import * as Joi from 'joi';
+
+export const validationSchema = Joi.object({
+  EXTERNAL_API_BASE_URL: Joi.string().uri().required(),
+  REDIS_HOST: Joi.string().required(),
+  REDIS_PORT: Joi.number().default(6379),
+  SYNC_POLL_INTERVAL_CRON: Joi.string().required(),
+  SOURCE_SYSTEM_ID: Joi.string().required(),
+});
+```
+
+---
+
+## Fase 9: Testing
+
+### 9.1 Tests Unitarios
+
+**sync.service.spec.ts:**
+```typescript
+describe('SyncService', () => {
+  let service: SyncService;
+  let externalApiService: jest.Mocked<ExternalApiService>;
+  let inboundQueue: jest.Mocked<Queue>;
+
+  beforeEach(async () => {
+    const module = await Test.createTestingModule({
+      providers: [
+        SyncService,
+        {
+          provide: ExternalApiService,
+          useValue: {
+            getAllTodoLists: jest.fn(),
+          },
+        },
+        {
+          provide: 'BullQueue_inbound-queue',
+          useValue: {
+            add: jest.fn(),
+          },
+        },
+      ],
+    }).compile();
+
+    service = module.get(SyncService);
+    externalApiService = module.get(ExternalApiService);
+    inboundQueue = module.get('BullQueue_inbound-queue');
+  });
+
+  it('should enqueue CREATE job for new external list', async () => {
+    externalApiService.getAllTodoLists.mockResolvedValue([
+      { id: 'ext-1', name: 'Shopping', items: [] },
+    ]);
+
+    await service.pullFromExternal();
+
+    expect(inboundQueue.add).toHaveBeenCalledWith('CREATE_LOCAL_LIST', expect.any(Object));
+  });
+});
+```
+
+### 9.2 Tests de Integración
+
+**Con Prism mock server:**
+
+```typescript
+describe('Sync Integration', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    // Levantar app con testcontainers
+    // Redis, Postgres, Prism
+  });
+
+  it('should sync new list from external to local', async () => {
+    // 1. Crear lista en Prism mock
+    // 2. Triggear polling
+    // 3. Verificar que se creó localmente
+  });
+
+  it('should push new local list to external', async () => {
+    // 1. Crear lista local vía API
+    // 2. Esperar a que worker procese
+    // 3. Verificar que existe en Prism
+  });
+});
+```
+
+---
+
+## Fase 10: Logging y Observabilidad
+
+### 10.1 Winston Configuration
+
+```typescript
+// logger.config.ts
+import { WinstonModule } from 'nest-winston';
+import * as winston from 'winston';
+
+export const loggerConfig = WinstonModule.createLogger({
+  transports: [
+    new winston.transports.Console({
+      format: winston.format.combine(
+        winston.format.timestamp(),
+        winston.format.json(),
+      ),
+    }),
+  ],
+});
+```
+
+### 10.2 Structured Logging
+
+```typescript
+// Ejemplo de log estructurado
+this.logger.log({
+  message: 'Sync operation completed',
+  operation: 'pull_from_external',
+  duration_ms: Date.now() - startTime,
+  lists_synced: externalLists.length,
+  lists_created: created,
+  lists_updated: updated,
+  lists_skipped: skipped,
+  trace_id: requestId,
+});
+```
+
+**Beneficio:** Fácil de exportar a Datadog, CloudWatch, Elasticsearch, etc.
+
+---
+
+## Fase 11: Documentación
+
+### 11.1 README.md
+
+```markdown
+# Todo API with External Sync
+
+## Quick Start
+
+### Local Development
+
+1. Start all services:
+   ```bash
+   npm run docker:dev
+   ```
+
+2. Run migrations:
+   ```bash
+   npm run migration:run
+   ```
+
+3. Access:
+   - API Local: http://localhost:3000
+   - API Externa (Mock): http://localhost:4010
+   - Redis: localhost:6379
+
+### Running Mock Server
+
+```bash
+npm run mock:external
+```
+
+### Monitoring Sync
+
+```bash
+npm run docker:logs:sync
+```
+
+## Environment Variables
+
+See `.env.example` for all configuration options.
+```
+
+### 11.2 NOTES.txt
+
+Ver archivo `NOTES.md` (se creará en el siguiente paso).
+
+---
+
+## Criterios de Éxito
+
+### Funcionales:
+- ✅ Crear TodoList local → sincroniza a external API
+- ✅ Crear TodoList en external → sincroniza a local
+- ✅ Update/Delete en cualquier lado → se refleja en el otro
+- ✅ API externa caída → reintentos con backoff, DLQ después de 5 fallos
+- ✅ Conflictos → resueltos con Last-Write-Wins
+- ✅ Operaciones idempotentes
+
+### No Funcionales:
+- ✅ Performance: Uso de checksums para evitar writes innecesarios
+- ✅ Resiliencia: Retry logic, Dead Letter Queue
+- ✅ Observabilidad: Logs estructurados JSON
+- ✅ Tests: Cobertura >80%
+- ✅ Documentación: NOTES.txt completo
+
+### Code Quality:
+- ✅ Código limpio y modular
+- ✅ Separation of concerns (SyncMapping table)
+- ✅ Dependency Injection
+- ✅ Error handling robusto
+- ✅ TypeScript strict mode
+
+---
+
+## Estructura Final
+
+```
+src/
+├── sync/
+│   ├── sync.module.ts
+│   ├── sync.service.ts
+│   ├── sync.service.spec.ts
+│   ├── sync-mapping.entity.ts
+│   ├── sync-mapping.service.ts
+│   ├── workers/
+│   │   ├── inbound.worker.ts
+│   │   ├── inbound.worker.spec.ts
+│   │   ├── outbound.worker.ts
+│   │   └── outbound.worker.spec.ts
+│   ├── strategies/
+│   │   ├── conflict-resolution.service.ts
+│   │   ├── conflict-resolution.service.spec.ts
+│   │   └── checksum.service.ts
+│   └── mappers/
+│       ├── todo-list.mapper.ts
+│       └── todo-item.mapper.ts
+├── external-api/
+│   ├── external-api.module.ts
+│   ├── external-api.service.ts
+│   ├── external-api.service.spec.ts
+│   ├── external-api.config.ts
+│   └── exceptions/
+│       └── external-api.exception.ts
+├── todo_lists/ (modificados)
+│   ├── todo_list.entity.ts (+source_id, +last_synced_at)
+│   └── todo_lists.controller.ts (+sync hooks)
+├── todo_item/ (modificados)
+│   ├── todo_item.entity.ts (+source_id, +last_synced_at)
+│   └── todo_item.controller.ts (+sync hooks)
+└── config/
+    ├── logger.config.ts
+    └── validation.schema.ts
+
+NOTES.md
+implementationPlan.md
+docker-compose-v2.yml
+.env
+```
+
+---
+
+## Próximos Pasos
+
+1. ✅ Crear implementationPlan.md (este archivo)
+2. ✅ Crear NOTES.md con decisiones de diseño
+3. ⏳ Implementar Fase 1: Infraestructura
+4. ⏳ Implementar Fase 2: External API Module
+5. ⏳ Implementar Fase 3-10: Resto del sistema
+6. ⏳ Testing end-to-end
+7. ⏳ Documentación final
