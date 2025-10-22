@@ -4,8 +4,11 @@ import {
   PrimaryGeneratedColumn,
   OneToMany,
   DeleteDateColumn,
+  CreateDateColumn,
+  UpdateDateColumn,
 } from 'typeorm';
 import { TodoItem } from '../todo_item/todo_item.entity';
+import { SyncRegister } from '../sync/sync-register.entity';
 
 @Entity()
 export class TodoList {
@@ -15,6 +18,12 @@ export class TodoList {
   @Column()
   name: string;
 
+  @CreateDateColumn()
+  created_at: Date;
+
+  @UpdateDateColumn()
+  updated_at: Date;
+
   @DeleteDateColumn()
   deleted_at: Date | null;
 
@@ -22,4 +31,9 @@ export class TodoList {
     cascade: ['soft-remove'],
   })
   todoItems?: TodoItem[];
+
+  @OneToMany(() => SyncRegister, (syncRegister) => syncRegister.todoList, {
+    cascade: ['soft-remove'],
+  })
+  syncRegisters?: SyncRegister[];
 }

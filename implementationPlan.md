@@ -133,34 +133,47 @@ npm install -D @stoplight/prism-cli
 
 ### 1.3 Actualizar entidades existentes
 
-**NOTA IMPORTANTE:** No agregar `external_id` directamente a las entidades.
-En su lugar, usar tabla de mapeo `SyncMapping` (ver Fase 1.4).
+**DECISIÓN IMPORTANTE:** Las entidades de dominio (TodoList, TodoItem) NO necesitan campos de sincronización.
 
-**Agregar solo estos campos a TodoList y TodoItem:**
+**TodoList y TodoItem solo necesitan:**
 ```typescript
-// Campos para tracking de sincronización
-@Column({ type: 'timestamp', nullable: true })
-last_synced_at: Date | null;
+@CreateDateColumn()
+created_at: Date;
 
-@Column({ nullable: true })
-source_id: string; // ID que identifica esta instancia del sistema
+@UpdateDateColumn()
+updated_at: Date;
 ```
 
-### 1.4 Crear entidad SyncMapping
+**Razón:** Toda la información de sincronización vive en `SyncRegister`, manteniendo las entidades de dominio limpias y sin acoplamiento al sistema de sincronización.
 
-**Propósito:** Desacoplar entidades de dominio del sistema externo.
+### 1.4 Crear entidad SyncRegister
+
+**Propósito:** Desacoplar entidades de dominio del sistema externo usando relaciones TypeORM explícitas.
 
 ```typescript
 @Entity()
-export class SyncMapping {
+@Index(['todoListId', 'externalSystem'], { unique: true })
+@Index(['todoItemId', 'externalSystem'], { unique: true })
+@Index(['externalSystem', 'externalId'], { unique: true })
+export class SyncRegister {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column()
-  entityType: 'TodoList' | 'TodoItem';
+  // Relación con TodoList (nullable porque puede ser un TodoItem)
+  @ManyToOne(() => TodoList, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'todoListId' })
+  todoList?: TodoList;
 
-  @Column()
-  localId: number;
+  @Column({ nullable: true })
+  todoListId: number;
+
+  // Relación con TodoItem (nullable porque puede ser un TodoList)
+  @ManyToOne(() => TodoItem, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'todoItemId' })
+  todoItem?: TodoItem;
+
+  @Column({ nullable: true })
+  todoItemId: number;
 
   @Column({ default: 'external-api' })
   externalSystem: string; // Permite múltiples sistemas en el futuro
@@ -169,7 +182,7 @@ export class SyncMapping {
   externalId: string;
 
   @Column({ nullable: true })
-  checksum: string; // MD5 hash del estado de la entidad
+  checkSync: string; // MD5 hash del estado de la entidad
 
   @Column({ type: 'timestamp' })
   lastSyncedAt: Date;
@@ -183,17 +196,21 @@ export class SyncMapping {
   @Column({ default: 0 })
   retryCount: number;
 
-  // Índices para performance
-  @Index(['entityType', 'localId', 'externalSystem'], { unique: true })
-  @Index(['externalSystem', 'externalId'], { unique: true })
+  @CreateDateColumn()
+  created_at: Date;
+
+  @UpdateDateColumn()
+  updated_at: Date;
 }
 ```
 
 **Ventajas de este approach:**
 - ✅ Cero acoplamiento en entidades de dominio
-- ✅ Soporta múltiples sistemas externos
+- ✅ Relaciones TypeORM explícitas con CASCADE DELETE
+- ✅ Soporta múltiples sistemas externos (cada entidad puede tener N registros)
 - ✅ Auditoría completa de sincronización
 - ✅ Fácil de eliminar si se discontinúa la sincronización
+- ✅ Sin redundancia de datos (toda info de sync en un solo lugar)
 
 ---
 
@@ -561,7 +578,7 @@ export class InboundWorker {
   constructor(
     private todoListService: TodoListsService,
     private todoItemService: TodoItemService,
-    private syncMappingService: SyncMappingService,
+    private syncRegisterService: SyncRegisterService,
     private conflictResolver: ConflictResolutionService,
   ) {}
 
@@ -572,9 +589,9 @@ export class InboundWorker {
     this.logger.debug(`Processing CREATE_LOCAL_LIST: ${externalId}`);
 
     try {
-      // 1. Verificar si ya existe mapping
-      const existing = await this.syncMappingService.findByExternalId(
-        'TodoList',
+      // 1. Verificar si ya existe registro
+      const existing = await this.syncRegisterService.findByExternalId(
+        'external-api',
         externalId,
       );
 
@@ -586,7 +603,6 @@ export class InboundWorker {
       // 2. Crear entidad local
       const localList = await this.todoListService.create({
         name: externalData.name,
-        source_id: externalData.source_id,
       });
 
       // 3. Crear items si existen
@@ -597,23 +613,21 @@ export class InboundWorker {
           todoListId: localList.id,
         });
 
-        // Mapping para item
-        await this.syncMappingService.createMapping({
-          entityType: 'TodoItem',
-          localId: localItem.id,
+        // Registro para item
+        await this.syncRegisterService.create({
+          todoItemId: localItem.id,
           externalId: item.id,
           externalSystem: 'external-api',
-          checksum: this.calculateChecksum(localItem),
+          checkSync: this.calculateChecksum(localItem),
         });
       }
 
-      // 4. Crear mapping
-      await this.syncMappingService.createMapping({
-        entityType: 'TodoList',
-        localId: localList.id,
+      // 4. Crear registro
+      await this.syncRegisterService.create({
+        todoListId: localList.id,
         externalId: externalId,
         externalSystem: 'external-api',
-        checksum: this.calculateChecksum(localList),
+        checkSync: this.calculateChecksum(localList),
       });
 
       this.logger.log(`Created local list ${localList.id} from external ${externalId}`);
@@ -648,7 +662,7 @@ export class OutboundWorker {
 
   constructor(
     private externalApiService: ExternalApiService,
-    private syncMappingService: SyncMappingService,
+    private syncRegisterService: SyncRegisterService,
     @InjectQueue('dead-letter-queue') private dlq: Queue,
   ) {}
 
@@ -670,13 +684,12 @@ export class OutboundWorker {
         })) || [],
       });
 
-      // 2. Crear mapping
-      await this.syncMappingService.createMapping({
-        entityType: 'TodoList',
-        localId: localId,
+      // 2. Crear registro
+      await this.syncRegisterService.create({
+        todoListId: localId,
         externalId: externalList.id,
         externalSystem: 'external-api',
-        checksum: this.calculateChecksum(localData),
+        checkSync: this.calculateChecksum(localData),
       });
 
       this.logger.log(`Pushed list ${localId} to external API as ${externalList.id}`);
@@ -712,8 +725,8 @@ src/sync/
 ├── sync.module.ts
 ├── sync.service.ts
 ├── sync.service.spec.ts
-├── sync-mapping.entity.ts
-├── sync-mapping.service.ts
+├── sync-register.entity.ts
+├── sync-register.service.ts
 ├── workers/
 │   ├── inbound.worker.ts
 │   └── outbound.worker.ts
@@ -734,7 +747,7 @@ export class SyncService {
 
   constructor(
     private externalApiService: ExternalApiService,
-    private syncMappingService: SyncMappingService,
+    private syncRegisterService: SyncRegisterService,
     private checksumService: ChecksumService,
     @InjectQueue('inbound-queue') private inboundQueue: Queue,
   ) {}
@@ -760,13 +773,13 @@ export class SyncService {
   }
 
   private async processExternalList(externalList: ExternalTodoList) {
-    // 1. Buscar mapping existente
-    const mapping = await this.syncMappingService.findByExternalId(
-      'TodoList',
+    // 1. Buscar registro existente
+    const register = await this.syncRegisterService.findByExternalId(
+      'external-api',
       externalList.id,
     );
 
-    if (!mapping) {
+    if (!register) {
       // No existe localmente, crear
       await this.inboundQueue.add('CREATE_LOCAL_LIST', {
         type: 'CREATE_LOCAL_LIST',
@@ -780,7 +793,7 @@ export class SyncService {
     // 2. Verificar si cambió usando checksum
     const currentChecksum = this.checksumService.calculate(externalList);
 
-    if (currentChecksum !== mapping.checksum) {
+    if (currentChecksum !== register.checkSync) {
       // Cambió, actualizar
       await this.inboundQueue.add('UPDATE_LOCAL_LIST', {
         type: 'UPDATE_LOCAL_LIST',
@@ -1208,8 +1221,8 @@ src/
 │   ├── sync.module.ts
 │   ├── sync.service.ts
 │   ├── sync.service.spec.ts
-│   ├── sync-mapping.entity.ts
-│   ├── sync-mapping.service.ts
+│   ├── sync-register.entity.ts
+│   ├── sync-register.service.ts
 │   ├── workers/
 │   │   ├── inbound.worker.ts
 │   │   ├── inbound.worker.spec.ts
@@ -1227,13 +1240,16 @@ src/
 │   ├── external-api.service.ts
 │   ├── external-api.service.spec.ts
 │   ├── external-api.config.ts
+│   ├── interfaces/
+│   │   ├── external-todo-list.interface.ts
+│   │   └── external-todo-item.interface.ts
 │   └── exceptions/
 │       └── external-api.exception.ts
 ├── todo_lists/ (modificados)
-│   ├── todo_list.entity.ts (+source_id, +last_synced_at)
+│   ├── todo_list.entity.ts (+created_at, +updated_at)
 │   └── todo_lists.controller.ts (+sync hooks)
 ├── todo_item/ (modificados)
-│   ├── todo_item.entity.ts (+source_id, +last_synced_at)
+│   ├── todo_item.entity.ts (+created_at, +updated_at)
 │   └── todo_item.controller.ts (+sync hooks)
 └── config/
     ├── logger.config.ts

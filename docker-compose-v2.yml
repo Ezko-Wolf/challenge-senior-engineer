@@ -33,9 +33,39 @@ services:
     networks:
       - nestjs-network
 
+  redis:
+    image: redis:7-alpine
+    container_name: todo-redis
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - nestjs-network
+
+  prism:
+    image: stoplight/prism:latest
+    container_name: external-api-mock
+    working_dir: /workspace
+    command: mock -h 0.0.0.0 /workspace/docs/external-api.yaml
+    volumes:
+      - .:/workspace
+    ports:
+      - '4010:4010'
+    networks:
+      - nestjs-network
+    restart: unless-stopped
+
 networks:
   nestjs-network:
     driver: bridge
 
 volumes:
   postgres_data:
+  redis_data:

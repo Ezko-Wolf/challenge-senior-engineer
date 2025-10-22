@@ -5,6 +5,7 @@ import { TodoList } from './todo_lists/todo_list.entity';
 import 'dotenv/config';
 import { TodoItem } from './todo_item/todo_item.entity';
 import { TodoItemModule } from './todo_item/todo_Item.module';
+import { SyncRegister } from './sync/sync-register.entity';
 
 @Module({
   imports: [
@@ -17,7 +18,7 @@ import { TodoItemModule } from './todo_item/todo_Item.module';
       username: process.env.DB_USERNAME,
       password: process.env.DB_PASSWORD,
       database: process.env.DB_DATABASE,
-      entities: [TodoList, TodoItem],
+      entities: [TodoList, TodoItem, SyncRegister],
       synchronize: true,
       logging: true,
     }),

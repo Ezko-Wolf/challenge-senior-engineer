@@ -3,10 +3,14 @@ import {
   Column,
   PrimaryGeneratedColumn,
   DeleteDateColumn,
+  CreateDateColumn,
+  UpdateDateColumn,
   ManyToOne,
+  OneToMany,
   JoinColumn,
 } from 'typeorm';
 import { TodoList } from '../todo_lists/todo_list.entity';
+import { SyncRegister } from '../sync/sync-register.entity';
 
 @Entity()
 export class TodoItem {
@@ -22,6 +26,12 @@ export class TodoItem {
   @Column({ default: false })
   done: boolean;
 
+  @CreateDateColumn()
+  created_at: Date;
+
+  @UpdateDateColumn()
+  updated_at: Date;
+
   @DeleteDateColumn()
   deleted_at: Date | null;
 
@@ -31,4 +41,9 @@ export class TodoItem {
 
   @Column()
   todoListId: number;
+
+  @OneToMany(() => SyncRegister, (syncRegister) => syncRegister.todoItem, {
+    cascade: ['soft-remove'],
+  })
+  syncRegisters?: SyncRegister[];
 }
