@@ -471,6 +471,26 @@ export default registerAs('externalApi', () => ({
 
 **Nota:** No necesitamos generar código con OpenAPI Generator. Usamos llamadas HTTP directas con `@nestjs/axios` y definimos las interfaces manualmente basándonos en la spec de OpenAPI.
 
+### 2.6 Estado de implementación (Completado)
+
+**✅ Implementado:**
+- Todas las interfaces y DTOs
+- ExternalApiService con retry logic (exponential backoff)
+- Tests unitarios (5 tests pasando)
+- Integración con ConfigModule
+- Arrow function para `exponentialDelay` (evita unbound-method warning)
+
+**⚠️ Pendiente para Fase 12:**
+- Reemplazar `eslint-disable @typescript-eslint/no-unsafe-member-access` por manejo de errores tipado
+- Implementar custom exceptions para errores de API externa
+- Global exception filter
+
+**Decisiones tomadas:**
+- Retry attempts: 3 en capa HTTP (suficiente para fallos transitorios)
+- Bull Queue manejará reintentos más largos (Fase 3-4)
+- ConfigModule global en lugar de `dotenv/config` directo
+- Logging con contexto para trazabilidad
+
 ---
 
 ## Fase 3: Sistema de Colas (Bull)
@@ -1263,12 +1283,207 @@ docker-compose-v2.yml
 
 ---
 
+## Fase 12: Error Handling & Custom Exceptions
+
+### 12.1 Crear jerarquía de excepciones
+
+```
+src/common/exceptions/
+├── base.exception.ts
+├── external-api.exception.ts
+├── network.exception.ts
+├── validation.exception.ts
+├── sync.exception.ts
+└── index.ts
+```
+
+### 12.2 base.exception.ts
+
+```typescript
+export abstract class BaseException extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+    public readonly statusCode: number,
+    public readonly context?: Record<string, any>,
+  ) {
+    super(message);
+    this.name = this.constructor.name;
+    Error.captureStackTrace(this, this.constructor);
+  }
+
+  toJSON() {
+    return {
+      name: this.name,
+      message: this.message,
+      code: this.code,
+      statusCode: this.statusCode,
+      context: this.context,
+    };
+  }
+}
+```
+
+### 12.3 external-api.exception.ts
+
+```typescript
+import { BaseException } from './base.exception';
+
+export class ExternalApiException extends BaseException {
+  constructor(
+    message: string,
+    context?: Record<string, any>,
+  ) {
+    super(message, 'EXTERNAL_API_ERROR', 502, context);
+  }
+}
+
+export class ExternalApiTimeoutException extends BaseException {
+  constructor(url: string, timeout: number) {
+    super(
+      `Request to ${url} timed out after ${timeout}ms`,
+      'EXTERNAL_API_TIMEOUT',
+      504,
+      { url, timeout },
+    );
+  }
+}
+
+export class ExternalApiNotFoundException extends BaseException {
+  constructor(resource: string, id: string) {
+    super(
+      `${resource} with id ${id} not found in external API`,
+      'EXTERNAL_API_NOT_FOUND',
+      404,
+      { resource, id },
+    );
+  }
+}
+```
+
+### 12.4 Usar en external-api.service.ts
+
+```typescript
+async getAllTodoLists(): Promise<ExternalTodoList[]> {
+  try {
+    this.logger.debug('Fetching all todo lists from external API');
+    const { data } = await firstValueFrom(
+      this.httpService.get<ExternalTodoList[]>(`${this.baseUrl}`),
+    );
+    this.logger.log(`Fetched ${data.length} lists from external API`);
+    return data;
+  } catch (error) {
+    if (error instanceof AxiosError) {
+      if (error.code === 'ECONNABORTED') {
+        throw new ExternalApiTimeoutException(
+          error.config?.url || this.baseUrl,
+          this.config.timeout,
+        );
+      }
+      if (error.response?.status === 404) {
+        throw new ExternalApiNotFoundException('TodoLists', 'all');
+      }
+      throw new ExternalApiException(
+        `Failed to fetch todo lists: ${error.message}`,
+        {
+          status: error.response?.status,
+          data: error.response?.data,
+        },
+      );
+    }
+    throw error;
+  }
+}
+```
+
+### 12.5 Global Exception Filter
+
+```typescript
+import { ExceptionFilter, Catch, ArgumentsHost, HttpException } from '@nestjs/common';
+import { BaseException } from '../exceptions/base.exception';
+
+@Catch()
+export class GlobalExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(GlobalExceptionFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost) {
+    const ctx = host.switchToHttp();
+    const response = ctx.getResponse();
+    const request = ctx.getRequest();
+
+    let status = 500;
+    let message = 'Internal server error';
+    let code = 'INTERNAL_ERROR';
+    let context = {};
+
+    if (exception instanceof BaseException) {
+      status = exception.statusCode;
+      message = exception.message;
+      code = exception.code;
+      context = exception.context || {};
+
+      this.logger.error(
+        `[${code}] ${message}`,
+        exception.stack,
+      );
+    } else if (exception instanceof HttpException) {
+      status = exception.getStatus();
+      message = exception.message;
+      code = 'HTTP_EXCEPTION';
+
+      this.logger.error(message, exception.stack);
+    } else if (exception instanceof Error) {
+      message = exception.message;
+
+      this.logger.error(
+        'Unhandled exception',
+        exception.stack,
+      );
+    }
+
+    response.status(status).json({
+      statusCode: status,
+      code,
+      message,
+      context,
+      timestamp: new Date().toISOString(),
+      path: request.url,
+    });
+  }
+}
+```
+
+### 12.6 Registrar en main.ts
+
+```typescript
+import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+  app.useGlobalFilters(new GlobalExceptionFilter());
+  await app.listen(3000);
+}
+```
+
+**Nota**: Esta fase reemplazará los `eslint-disable` temporales agregados en Fase 2.
+
+---
+
 ## Próximos Pasos
 
 1. ✅ Crear implementationPlan.md (este archivo)
 2. ✅ Crear NOTES.md con decisiones de diseño
-3. ⏳ Implementar Fase 1: Infraestructura
-4. ⏳ Implementar Fase 2: External API Module
-5. ⏳ Implementar Fase 3-10: Resto del sistema
-6. ⏳ Testing end-to-end
-7. ⏳ Documentación final
+3. ✅ Implementar Fase 1: Infraestructura
+4. ✅ Implementar Fase 2: External API Module
+5. ⏳ Implementar Fase 3: Sistema de Colas (Bull)
+6. ⏳ Implementar Fase 4: Workers
+7. ⏳ Implementar Fase 5: Servicio de Sincronización
+8. ⏳ Implementar Fase 6: Conflict Resolution
+9. ⏳ Implementar Fase 7: Checksum Service
+10. ⏳ Implementar Fase 8: Configuración y Variables de Entorno
+11. ⏳ Implementar Fase 9: Testing
+12. ⏳ Implementar Fase 10: Logging y Observabilidad
+13. ⏳ Implementar Fase 11: Documentación
+14. ⏳ Implementar Fase 12: Error Handling (nuevo)
+15. ⏳ Testing end-to-end
+16. ⏳ Documentación final
