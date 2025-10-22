@@ -10,7 +10,7 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { TodoList } from '../todo_lists/todo_list.entity';
-import { SyncRegister } from '../sync/sync-register.entity';
+import { SyncRegister } from '../sync/sync_register.entity';
 
 @Entity()
 export class TodoItem {

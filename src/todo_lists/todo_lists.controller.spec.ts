@@ -44,9 +44,22 @@ describe('TodoListsController', () => {
 
   describe('index', () => {
     it('should return all todo lists', async () => {
+      const mockDate = new Date('2025-01-01T00:00:00.000Z');
       const mockTodoLists = [
-        { id: 1, name: 'Shopping List' },
-        { id: 2, name: 'Work Tasks' },
+        {
+          id: 1,
+          name: 'Shopping List',
+          created_at: mockDate,
+          updated_at: mockDate,
+          deleted_at: null,
+        },
+        {
+          id: 2,
+          name: 'Work Tasks',
+          created_at: mockDate,
+          updated_at: mockDate,
+          deleted_at: null,
+        },
       ];
 
       todoListRepositoryMock.find.mockResolvedValue(mockTodoLists);
@@ -59,7 +72,14 @@ describe('TodoListsController', () => {
 
   describe('show', () => {
     it('should return a single todo list by id', async () => {
-      const mockTodoList = { id: 1, name: 'Shopping List' };
+      const mockDate = new Date('2025-01-01T00:00:00.000Z');
+      const mockTodoList = {
+        id: 1,
+        name: 'Shopping List',
+        created_at: mockDate,
+        updated_at: mockDate,
+        deleted_at: null,
+      };
       todoListRepositoryMock.findOneBy.mockResolvedValue(mockTodoList);
       const result = await todoListsController.show({ todoListId: 1 });
       expect(result).toEqual(mockTodoList);
@@ -69,7 +89,14 @@ describe('TodoListsController', () => {
   describe('create', () => {
     it('should create a new todo list', async () => {
       const createDto = { name: 'New List' };
-      const mockCreatedTodoList = { id: 1, name: 'New List' };
+      const mockDate = new Date('2025-01-01T00:00:00.000Z');
+      const mockCreatedTodoList = {
+        id: 1,
+        name: 'New List',
+        created_at: mockDate,
+        updated_at: mockDate,
+        deleted_at: null,
+      };
 
       todoListRepositoryMock.create.mockReturnValue(mockCreatedTodoList);
       todoListRepositoryMock.save.mockResolvedValue(mockCreatedTodoList);
@@ -83,8 +110,21 @@ describe('TodoListsController', () => {
   describe('update', () => {
     it('should update an existing todo list', async () => {
       const updateDto = { name: 'Updated List' };
-      const existingTodoList = { id: 1, name: 'Old Name' };
-      const updatedTodoList = { id: 1, name: 'Updated List' };
+      const mockDate = new Date('2025-01-01T00:00:00.000Z');
+      const existingTodoList = {
+        id: 1,
+        name: 'Old Name',
+        created_at: mockDate,
+        updated_at: mockDate,
+        deleted_at: null,
+      };
+      const updatedTodoList = {
+        id: 1,
+        name: 'Updated List',
+        created_at: mockDate,
+        updated_at: new Date('2025-01-02T00:00:00.000Z'),
+        deleted_at: null,
+      };
 
       todoListRepositoryMock.findOneBy.mockResolvedValue(existingTodoList);
       todoListRepositoryMock.save.mockResolvedValue(updatedTodoList);
@@ -101,9 +141,12 @@ describe('TodoListsController', () => {
   describe('delete', () => {
     it('should soft delete a todo list', async () => {
       const todoListId = 1;
+      const mockDate = new Date('2025-01-01T00:00:00.000Z');
       const mockTodoList = {
         id: todoListId,
         name: 'Shopping List',
+        created_at: mockDate,
+        updated_at: mockDate,
         deleted_at: null,
         todoItems: [],
       };

@@ -8,7 +8,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { TodoItem } from '../todo_item/todo_item.entity';
-import { SyncRegister } from '../sync/sync-register.entity';
+import { SyncRegister } from '../sync/sync_register.entity';
 
 @Entity()
 export class TodoList {

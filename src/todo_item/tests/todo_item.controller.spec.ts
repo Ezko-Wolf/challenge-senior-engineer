@@ -88,10 +88,14 @@ describe('TodoItemController', () => {
         description: 'Test description',
         todoListId: list.id,
       };
+      const mockDate = new Date('2025-01-01T00:00:00.000Z');
       const mockCreatedItem = {
         id: 10,
         ...createDto,
         done: false,
+        created_at: mockDate,
+        updated_at: mockDate,
+        deleted_at: null,
       };
 
       todoListsServiceMock.get.mockResolvedValue(list);

@@ -5,7 +5,7 @@ import { TodoList } from './todo_lists/todo_list.entity';
 import 'dotenv/config';
 import { TodoItem } from './todo_item/todo_item.entity';
 import { TodoItemModule } from './todo_item/todo_Item.module';
-import { SyncRegister } from './sync/sync-register.entity';
+import { SyncRegister } from './sync/sync_register.entity';
 
 @Module({
   imports: [

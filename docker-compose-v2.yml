@@ -52,10 +52,9 @@ services:
   prism:
     image: stoplight/prism:latest
     container_name: external-api-mock
-    working_dir: /workspace
-    command: mock -h 0.0.0.0 /workspace/docs/external-api.yaml
+    command: mock -h 0.0.0.0 /tmp/external-api.yaml
     volumes:
-      - .:/workspace
+      - ./docs/external-api.yaml:/tmp/external-api.yaml:ro
     ports:
       - '4010:4010'
     networks:
