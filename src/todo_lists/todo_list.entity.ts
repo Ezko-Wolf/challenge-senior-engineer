@@ -6,6 +6,7 @@ import {
   DeleteDateColumn,
   CreateDateColumn,
   UpdateDateColumn,
+  VersionColumn,
 } from 'typeorm';
 import { TodoItem } from '../todo_item/todo_item.entity';
 import { SyncRegister } from '../sync/sync_register.entity';
@@ -26,6 +27,9 @@ export class TodoList {
 
   @DeleteDateColumn()
   deleted_at: Date | null;
+
+  @VersionColumn()
+  version: number;
 
   @OneToMany(() => TodoItem, (todoItem) => todoItem.todoList, {
     cascade: ['soft-remove'],

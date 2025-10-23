@@ -7,6 +7,7 @@ import { InboundJob, QUEUE_NAMES } from '../interfaces/job.interface';
 import { TodoListsService } from '../../todo_lists/todo_lists.service';
 import { TodoItemService } from '../../todo_item/todo_item.service';
 import { SyncRegisterService } from '../sync_register.service';
+import { ConflictResolutionService } from '../strategies/conflict-resolution.service';
 import { ExternalTodoList } from '../../external-api/interfaces/external-todo-list.interface';
 import { ExternalTodoItem } from '../../external-api/interfaces/external-todo-item.interface';
 
@@ -18,6 +19,7 @@ export class InboundProcessor {
     private readonly todoListsService: TodoListsService,
     private readonly todoItemService: TodoItemService,
     private readonly syncRegisterService: SyncRegisterService,
+    private readonly conflictResolutionService: ConflictResolutionService,
   ) {}
 
   @Process()
@@ -133,10 +135,68 @@ export class InboundProcessor {
       return;
     }
 
+    // Get local list to check for conflicts
+    const localList = await this.todoListsService.get(localId);
+    if (!localList) {
+      this.logger.warn(`Local list ${localId} not found, creating instead`);
+      await this.createLocalList(jobData);
+      return;
+    }
+
+    // Get sync register to check last sync time
+    const syncRegister = await this.syncRegisterService.findByLocalId(
+      localId,
+      'TodoList',
+    );
+
+    if (syncRegister) {
+      // Check for conflict
+      const hasConflict = this.conflictResolutionService.hasConflict(
+        localList.updated_at,
+        new Date(externalList.updated_at),
+        syncRegister.lastSyncedAt,
+      );
+
+      if (hasConflict) {
+        // Resolve conflict using Last-Write-Wins
+        const resolution = this.conflictResolutionService.resolveConflict(
+          localList,
+          externalList,
+        );
+
+        if (resolution === 'keep_local') {
+          this.logger.log(
+            `Conflict resolved: keeping local version for list ${localId}`,
+          );
+          // Update sync register to mark as synced
+          await this.syncRegisterService.upsert(
+            localId,
+            externalList.id,
+            'TodoList',
+          );
+          return;
+        } else if (resolution === 'manual_review') {
+          this.logger.error(
+            `Conflict requires manual review for list ${localId}`,
+          );
+          await this.syncRegisterService.markAsError(
+            localId,
+            'TodoList',
+            'Conflict requires manual review',
+          );
+          return;
+        }
+        // If 'use_external', continue with update below
+      }
+    }
+
     // Update the list
     await this.todoListsService.update(localId, {
       name: externalList.name,
     });
+
+    // Update sync register
+    await this.syncRegisterService.upsert(localId, externalList.id, 'TodoList');
 
     this.logger.log(
       `Updated local list ${localId} from external id ${externalList.id}`,

@@ -6,6 +6,7 @@ import { InboundProcessor } from './processors/inbound.processor';
 import { OutboundProcessor } from './processors/outbound.processor';
 import { SyncRegisterService } from './sync_register.service';
 import { SyncService } from './sync.service';
+import { ConflictResolutionService } from './strategies/conflict-resolution.service';
 import { SyncRegister } from './sync_register.entity';
 import { TodoListsModule } from '../todo_lists/todo_lists.module';
 import { TodoItemModule } from '../todo_item/todo_Item.module';
@@ -31,7 +32,13 @@ import { ExternalApiModule } from '../external-api/external-api.module';
     OutboundProcessor,
     SyncRegisterService,
     SyncService,
+    ConflictResolutionService,
   ],
-  exports: [BullModule, SyncRegisterService, SyncService],
+  exports: [
+    BullModule,
+    SyncRegisterService,
+    SyncService,
+    ConflictResolutionService,
+  ],
 })
 export class SyncModule {}
