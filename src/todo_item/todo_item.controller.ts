@@ -12,10 +12,14 @@ import { CreateTodoItemDto } from './dtos/create_todo_item';
 import { TodoItemService } from './todo_item.service';
 import { TodoItem } from '../interfaces/todo_item.interface';
 import { UpdateTodoItemDto } from './dtos/update_todo_item';
+import { SyncService } from '../sync/sync.service';
 
 @Controller('api/todolists/:todoListId/items')
 export class TodoItemController {
-  constructor(private todoItemService: TodoItemService) {}
+  constructor(
+    private todoItemService: TodoItemService,
+    private syncService: SyncService,
+  ) {}
 
   @Get()
   index(@Param('todoListId') todoListId: number): Promise<TodoItem[]> {
@@ -31,35 +35,82 @@ export class TodoItemController {
   }
 
   @Post()
-  create(
+  async create(
     @Param('todoListId') todoListId: number,
     @Body() dto: CreateTodoItemDto,
   ): Promise<TodoItem> {
-    return this.todoItemService.create({ ...dto, todoListId });
+    const todoItem = await this.todoItemService.create({
+      ...dto,
+      todoListId,
+    });
+
+    // Hook: Enqueue for synchronization with external API
+    await this.syncService.pushToExternal(
+      'PUSH_NEW_ITEM',
+      'TodoItem',
+      todoItem,
+    );
+
+    return todoItem;
   }
 
   @Put('/:itemId')
-  update(
+  async update(
     @Param('todoListId') todoListId: number,
     @Param('itemId') itemId: number,
     @Body() dto: UpdateTodoItemDto,
   ): Promise<TodoItem> {
-    return this.todoItemService.update(itemId, dto, todoListId);
+    const todoItem = await this.todoItemService.update(itemId, dto, todoListId);
+
+    // Hook: Enqueue for synchronization with external API
+    await this.syncService.pushToExternal(
+      'PUSH_UPDATE_ITEM',
+      'TodoItem',
+      todoItem,
+    );
+
+    return todoItem;
   }
 
   @Delete('/:itemId')
-  delete(
+  async delete(
     @Param('todoListId') todoListId: number,
     @Param('itemId') itemId: number,
   ): Promise<void> {
-    return this.todoItemService.delete(itemId, todoListId);
+    // Get the entity before deleting (needed for sync)
+    const todoItem = await this.todoItemService.get(itemId, todoListId);
+
+    if (!todoItem) {
+      throw new Error('TodoItem not found');
+    }
+
+    await this.todoItemService.delete(itemId, todoListId);
+
+    // Hook: Enqueue for synchronization with external API
+    await this.syncService.pushToExternal(
+      'PUSH_DELETE_ITEM',
+      'TodoItem',
+      todoItem,
+    );
   }
 
   @Patch('/:itemId/complete')
-  completeTask(
+  async completeTask(
     @Param('todoListId') todoListId: number,
     @Param('itemId') itemId: number,
   ): Promise<TodoItem> {
-    return this.todoItemService.completeTask(itemId, todoListId);
+    const todoItem = await this.todoItemService.completeTask(
+      itemId,
+      todoListId,
+    );
+
+    // Hook: Enqueue for synchronization with external API (complete is an update)
+    await this.syncService.pushToExternal(
+      'PUSH_UPDATE_ITEM',
+      'TodoItem',
+      todoItem,
+    );
+
+    return todoItem;
   }
 }

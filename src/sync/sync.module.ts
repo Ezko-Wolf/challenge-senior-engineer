@@ -5,6 +5,7 @@ import { QUEUE_NAMES } from './interfaces/job.interface';
 import { InboundProcessor } from './processors/inbound.processor';
 import { OutboundProcessor } from './processors/outbound.processor';
 import { SyncRegisterService } from './sync_register.service';
+import { SyncService } from './sync.service';
 import { SyncRegister } from './sync_register.entity';
 import { TodoListsModule } from '../todo_lists/todo_lists.module';
 import { TodoItemModule } from '../todo_item/todo_Item.module';
@@ -25,7 +26,12 @@ import { ExternalApiModule } from '../external-api/external-api.module';
     TodoItemModule,
     ExternalApiModule,
   ],
-  providers: [InboundProcessor, OutboundProcessor, SyncRegisterService],
-  exports: [BullModule, SyncRegisterService],
+  providers: [
+    InboundProcessor,
+    OutboundProcessor,
+    SyncRegisterService,
+    SyncService,
+  ],
+  exports: [BullModule, SyncRegisterService, SyncService],
 })
 export class SyncModule {}
