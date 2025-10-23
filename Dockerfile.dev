@@ -1,0 +1,18 @@
+# Dockerfile para desarrollo con devcontainer de Microsoft
+# Incluye Node.js, TypeScript, y herramientas de desarrollo
+
+FROM mcr.microsoft.com/devcontainers/typescript-node:0-18
+
+WORKDIR /workspace
+
+# Copiar archivos de dependencias
+COPY package*.json ./
+
+# Instalar dependencias
+RUN npm install
+
+# El código fuente se monta como volumen en docker-compose
+# No se copia aquí para permitir hot reload
+
+# Comando por defecto (se sobreescribe en docker-compose)
+CMD ["npm", "run", "start:dev"]

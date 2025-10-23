@@ -1,7 +1,14 @@
 version: '3.8'
+
 services:
+  # ==========================================
+  # API HTTP (sin processors) - DESARROLLO
+  # ==========================================
   app:
-    image: mcr.microsoft.com/devcontainers/typescript-node:0-18
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: todo-api-dev
     working_dir: /workspace
     volumes:
       - .:/workspace
@@ -9,19 +16,98 @@ services:
     ports:
       - '3000:3000'
     environment:
+      - NODE_ENV=development
       - DB_HOST=postgres
       - DB_PORT=5432
       - DB_USERNAME=postgres
       - DB_PASSWORD=postgres
       - DB_DATABASE=nestjs_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - EXTERNAL_API_BASE_URL=http://prism:4010/todolists
+      - EXTERNAL_API_TIMEOUT=10000
+      - SOURCE_SYSTEM_ID=dev-instance-1
+      - LOG_LEVEL=debug
     command: sh -c "npm install && npm run start:dev"
     depends_on:
       - postgres
+      - redis
     networks:
       - nestjs-network
 
+  # ==========================================
+  # Worker 1 - DESARROLLO
+  # ==========================================
+  worker-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: todo-worker-1-dev
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - /workspace/node_modules
+    environment:
+      - NODE_ENV=development
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=postgres
+      - DB_DATABASE=nestjs_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - EXTERNAL_API_BASE_URL=http://prism:4010/todolists
+      - EXTERNAL_API_TIMEOUT=10000
+      - SOURCE_SYSTEM_ID=dev-instance-1
+      - LOG_LEVEL=debug
+      - WORKER_NAME=worker-1
+    command: sh -c "npm install && npm run start:worker:dev"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - nestjs-network
+
+  # ==========================================
+  # Worker 2 - DESARROLLO
+  # ==========================================
+  worker-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: todo-worker-2-dev
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - /workspace/node_modules
+    environment:
+      - NODE_ENV=development
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=postgres
+      - DB_DATABASE=nestjs_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - EXTERNAL_API_BASE_URL=http://prism:4010/todolists
+      - EXTERNAL_API_TIMEOUT=10000
+      - SOURCE_SYSTEM_ID=dev-instance-1
+      - LOG_LEVEL=debug
+      - WORKER_NAME=worker-2
+    command: sh -c "npm install && npm run start:worker:dev"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - nestjs-network
+
+  # ==========================================
+  # PostgreSQL
+  # ==========================================
+
   postgres:
     image: postgres:latest
+    container_name: todo-postgres-dev
     environment:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=postgres
@@ -29,17 +115,26 @@ services:
     ports:
       - '5432:5432'
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data_dev:/var/lib/postgresql/data
     networks:
       - nestjs-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ==========================================
+  # Redis
+  # ==========================================
 
   redis:
     image: redis:7-alpine
-    container_name: todo-redis
+    container_name: todo-redis-dev
     ports:
       - '6379:6379'
     volumes:
-      - redis_data:/data
+      - redis_data_dev:/data
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 10s
@@ -48,6 +143,10 @@ services:
     restart: unless-stopped
     networks:
       - nestjs-network
+
+  # ==========================================
+  # Prism (Mock de API externa)
+  # ==========================================
 
   prism:
     image: stoplight/prism:latest
@@ -66,5 +165,5 @@ networks:
     driver: bridge
 
 volumes:
-  postgres_data:
-  redis_data:
+  postgres_data_dev:
+  redis_data_dev:

@@ -576,19 +576,103 @@ async enqueueOutbound(operation: string, entity: TodoItem) {
 
 ---
 
-## Fase 4: Workers
+## Fase 4: Workers y Processors
 
 ### 4.1 Estructura
 
+**Decisión arquitectónica:** Los processors viven dentro del módulo `sync` porque son parte del dominio de sincronización. El punto de entrada del worker (`worker.ts`) está en la raíz de `src/` como alternativa a `main.ts`.
+
 ```
-src/sync/workers/
-├── inbound.worker.ts
-├── inbound.worker.spec.ts
-├── outbound.worker.ts
-└── outbound.worker.spec.ts
+src/
+├── main.ts                           # HTTP Server (API)
+├── worker.ts                         # Worker Process (Background Jobs)
+└── sync/
+    ├── sync.module.ts
+    ├── sync.service.ts
+    ├── sync_register.entity.ts
+    ├── sync_register.service.ts
+    └── processors/                   # Bull processors
+        ├── inbound.processor.ts      # Procesa jobs INBOUND
+        ├── inbound.processor.spec.ts
+        ├── outbound.processor.ts     # Procesa jobs OUTBOUND
+        └── outbound.processor.spec.ts
 ```
 
-### 4.2 inbound.worker.ts
+**Razones:**
+- ✅ Cohesión: Los processors dependen de `SyncRegisterService` del mismo módulo
+- ✅ Patrón NestJS: Agrupar por dominio funcional
+- ✅ Separation of Concerns: `worker.ts` solo bootstrapea el contexto de aplicación sin HTTP
+- ✅ Escalabilidad: Fácil ejecutar múltiples workers con `docker-compose scale`
+
+### 4.2 worker.ts (Entry Point)
+
+**Propósito:** Proceso dedicado para consumir colas de Bull sin levantar servidor HTTP.
+
+```typescript
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
+import { Logger } from '@nestjs/common';
+
+async function bootstrap() {
+  const logger = new Logger('Worker');
+
+  // Crear contexto de aplicación sin HTTP server
+  const app = await NestFactory.createApplicationContext(AppModule);
+
+  const workerName = process.env.WORKER_NAME || 'worker';
+  const nodeEnv = process.env.NODE_ENV || 'development';
+
+  logger.log(`🔧 Worker [${workerName}] iniciado en modo: ${nodeEnv}`);
+  logger.log(`📦 Redis: ${process.env.REDIS_HOST}:${process.env.REDIS_PORT}`);
+  logger.log(
+    `🗄️  Database: ${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_DATABASE}`,
+  );
+  logger.log('🎯 Escuchando colas: INBOUND, OUTBOUND');
+  logger.log('✅ Worker listo para procesar trabajos');
+
+  // Mantener el proceso vivo y manejar señales de cierre
+  process.on('SIGTERM', () => {
+    void (async () => {
+      logger.warn(`⚠️  SIGTERM recibido en ${workerName}, cerrando...`);
+      await app.close();
+      logger.log('👋 Worker cerrado correctamente');
+      process.exit(0);
+    })();
+  });
+
+  process.on('SIGINT', () => {
+    void (async () => {
+      logger.warn(`⚠️  SIGINT recibido en ${workerName}, cerrando...`);
+      await app.close();
+      logger.log('👋 Worker cerrado correctamente');
+      process.exit(0);
+    })();
+  });
+}
+
+void bootstrap();
+```
+
+**Ventajas:**
+- No consume recursos del servidor HTTP
+- Puede escalar horizontalmente (múltiples workers)
+- Fácil de monitorear y reiniciar independientemente
+- Usa el mismo AppModule (mismas dependencias, config, TypeORM)
+
+**Uso en Docker:**
+```yaml
+worker:
+  build: .
+  command: npm run start:worker
+  environment:
+    - WORKER_NAME=worker-1
+    - NODE_ENV=production
+  depends_on:
+    - redis
+    - postgres
+```
+
+### 4.3 inbound.processor.ts
 
 ```typescript
 @Processor('inbound-queue')
@@ -1475,8 +1559,13 @@ async function bootstrap() {
 2. ✅ Crear NOTES.md con decisiones de diseño
 3. ✅ Implementar Fase 1: Infraestructura
 4. ✅ Implementar Fase 2: External API Module
-5. ⏳ Implementar Fase 3: Sistema de Colas (Bull)
-6. ⏳ Implementar Fase 4: Workers
+5. ✅ Implementar Fase 3: Sistema de Colas (Bull)
+6. ✅ Implementar Fase 4: Workers y Processors
+   - ✅ Crear worker.ts (entry point sin HTTP)
+   - ✅ Implementar InboundProcessor
+   - ✅ Implementar OutboundProcessor
+   - ✅ Tests unitarios para ambos processors
+   - ✅ Fix linting errors en worker.ts (SIGTERM/SIGINT handlers)
 7. ⏳ Implementar Fase 5: Servicio de Sincronización
 8. ⏳ Implementar Fase 6: Conflict Resolution
 9. ⏳ Implementar Fase 7: Checksum Service

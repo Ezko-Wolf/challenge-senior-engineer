@@ -948,6 +948,367 @@ async healthCheck() {
 
 ---
 
+## Architecture: Workers Dedicados con Docker
+
+### Decision: Separar API y Workers en Procesos Independientes
+
+**Implementación:**
+```
+┌─────────────────────────────────────────────┐
+│ Contenedor: api                             │
+│ ├─ HTTP Server (Puerto 3000)                │
+│ ├─ Controllers                              │
+│ ├─ Services                                 │
+│ └─ ❌ NO ejecuta Processors                 │
+└─────────────────────────────────────────────┘
+         │
+         │ Encola trabajos en Redis
+         ▼
+┌─────────────────────────────────────────────┐
+│ Redis Queue (Bull)                          │
+│ ├─ Inbound Queue                            │
+│ └─ Outbound Queue                           │
+└─────────────────────────────────────────────┘
+         │
+         │ Workers consumen trabajos
+         ▼
+┌─────────────────────────────────────────────┐
+│ Contenedor: worker-1                        │
+│ ├─ ❌ NO HTTP Server                        │
+│ ├─ InboundProcessor                         │
+│ └─ OutboundProcessor                        │
+└─────────────────────────────────────────────┘
+┌─────────────────────────────────────────────┐
+│ Contenedor: worker-2                        │
+│ ├─ ❌ NO HTTP Server                        │
+│ ├─ InboundProcessor                         │
+│ └─ OutboundProcessor                        │
+└─────────────────────────────────────────────┘
+```
+
+### Archivos Creados
+
+**Entry Point del Worker:**
+- `src/worker.ts`: Inicializa contexto de NestJS sin HTTP server
+- Usa `NestFactory.createApplicationContext()` en lugar de `create()`
+- Mantiene proceso vivo escuchando colas de Bull
+
+**Docker Files:**
+- `Dockerfile`: Build multi-stage para producción (Alpine, ~150MB)
+- `Dockerfile.dev`: Devcontainer de Microsoft para desarrollo con hot reload
+- `docker-compose-v2.yml`: Desarrollo con API + 2 workers + hot reload
+- `docker-compose.prod.yml`: Producción con API + 2 workers optimizados
+
+**Configuración:**
+- `nest-cli.json`: Proyecto "worker" para compilar `worker.ts`
+- `.dockerignore`: Optimiza builds de Docker
+- Scripts en `package.json` para iniciar workers
+
+### Beneficios de esta Arquitectura
+
+#### 1. Separación de Responsabilidades
+```typescript
+// API (main.ts) - Solo maneja HTTP
+const app = await NestFactory.create(AppModule);
+await app.listen(3000);
+
+// Worker (worker.ts) - Solo procesa colas
+const app = await NestFactory.createApplicationContext(AppModule);
+// No .listen(), solo escucha colas de Bull
+```
+
+**Ventajas:**
+- ✅ API no se bloquea procesando trabajos pesados
+- ✅ Respuestas HTTP rápidas (<50ms)
+- ✅ Workers dedicados al procesamiento asíncrono
+- ✅ Escalar API y workers independientemente
+
+#### 2. Escalabilidad Horizontal
+
+**Escalar solo API (más tráfico HTTP):**
+```bash
+docker-compose -f docker-compose.prod.yml up --scale api=3 -d
+# 3 instancias de API, 2 workers
+```
+
+**Escalar solo Workers (más trabajos en cola):**
+```bash
+docker-compose -f docker-compose.prod.yml up --scale worker=5 -d
+# 1 API, 5 workers
+```
+
+**Bull distribuye trabajos automáticamente:**
+```
+Queue: [Job1, Job2, Job3, Job4, Job5]
+         │      │      │      │      │
+         ▼      ▼      ▼      ▼      ▼
+    Worker-1 Worker-2 Worker-3 Worker-4 Worker-5
+```
+
+#### 3. Eficiencia de Recursos
+
+**Producción (Dockerfile):**
+- Build multi-stage
+- Solo dependencias de producción (`npm ci --only=production`)
+- Usuario no-root para seguridad
+- Tamaño: API ~150MB, Worker ~100MB (sin HTTP server)
+
+**Desarrollo (Dockerfile.dev):**
+- Devcontainer de Microsoft con herramientas completas
+- Hot reload en API y Workers
+- Código montado como volumen (editable en tiempo real)
+- Tamaño: ~1GB (incluye git, vim, zsh, etc.)
+
+#### 4. Resiliencia
+
+**Auto-restart con Docker:**
+```yaml
+services:
+  api:
+    restart: always
+  worker-1:
+    restart: always
+  worker-2:
+    restart: always
+```
+
+**Tolerancia a fallos:**
+- Si Worker-1 crashea → Docker lo reinicia automáticamente
+- Si Worker-1 está reiniciando → Worker-2 sigue procesando
+- Si API crashea → Workers siguen procesando (no dependen de HTTP)
+
+**Healthchecks:**
+```yaml
+api:
+  healthcheck:
+    test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/todolists"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+```
+
+#### 5. Ambiente Consistente Dev/Prod
+
+**Desarrollo:**
+```bash
+npm run docker:dev
+# Levanta: API + Worker-1 + Worker-2 + PostgreSQL + Redis + Prism
+# Con hot reload en todo
+```
+
+**Producción:**
+```bash
+npm run docker:prod
+# Levanta: API + Worker-1 + Worker-2 + PostgreSQL + Redis
+# Optimizado, sin herramientas de dev
+```
+
+**Mismo patrón arquitectónico en ambos:**
+- Desarrollo: Pruebas con arquitectura real
+- Producción: Sin sorpresas al desplegar
+
+### Comparación con Alternativa: Todo en un Contenedor
+
+| Aspecto | Workers Dedicados (✅ Elegido) | Todo en Uno |
+|---------|-------------------------------|-------------|
+| **Separación** | API y Workers en procesos separados | Todo en mismo proceso |
+| **Escalado** | Independiente (API vs Workers) | Todo junto |
+| **Recursos** | Worker ~100MB (sin HTTP) | ~150MB siempre |
+| **Resiliencia** | Un crash no afecta al otro | Un crash tumba todo |
+| **Debugging** | Logs separados por servicio | Logs mezclados |
+| **Complejidad** | Media (más archivos) | Baja (un solo proceso) |
+| **Profesional** | Patrón de producción estándar | Patrón de desarrollo/MVP |
+
+### Gestores de Procesos: PM2 vs systemd vs Docker
+
+**PM2:** Gestor de procesos Node.js
+- Uso: VPS tradicionales sin Docker
+- Features: Auto-restart, cluster mode, logs, monitoreo
+- Instalación: `npm install -g pm2`
+- Comando: `pm2 start ecosystem.config.js`
+
+**systemd:** Gestor de servicios Linux
+- Uso: Servidores Linux bare metal
+- Features: Auto-restart, logging (journald)
+- Configuración: Archivos `.service` en `/etc/systemd/system/`
+- Comando: `systemctl start nestjs-api`
+
+**Docker:** Contenedores (✅ Elegido para este proyecto)
+- Uso: Cualquier entorno con Docker
+- Features: Auto-restart, isolation, portabilidad
+- Configuración: `docker-compose.yml`
+- Comando: `docker-compose up -d`
+
+**Decisión:** Docker para ambientes dev/prod
+- ❌ No necesitamos PM2 (Docker hace auto-restart)
+- ❌ No necesitamos systemd (Docker gestiona servicios)
+- ✅ Docker funciona en Windows, Mac, Linux, Cloud
+- ✅ Ambiente consistente entre desarrolladores
+
+### Scripts de Package.json
+
+**Desarrollo local (sin Docker):**
+```bash
+npm run start:dev           # API con hot reload
+npm run start:worker:dev    # Worker con hot reload
+```
+
+**Desarrollo con Docker:**
+```bash
+npm run docker:dev              # Levantar todo
+npm run docker:dev:logs:api     # Ver logs de API
+npm run docker:dev:logs:workers # Ver logs de workers
+npm run docker:dev:down         # Detener todo
+```
+
+**Producción:**
+```bash
+npm run docker:prod              # Build + levantar en background
+npm run docker:prod:logs:api     # Ver logs de API
+npm run docker:prod:logs:workers # Ver logs de workers
+npm run docker:prod:ps           # Ver estado de contenedores
+npm run docker:prod:restart      # Reiniciar servicios
+npm run docker:prod:down         # Detener todo
+```
+
+### Monitoreo de Workers
+
+**Ver logs en tiempo real:**
+```bash
+# Logs de todos los workers
+docker-compose -f docker-compose.prod.yml logs -f worker-1 worker-2
+
+# Logs con filtro
+docker-compose -f docker-compose.prod.yml logs -f worker-1 | grep "Processing"
+
+# Logs con colores (desarrollo)
+npm run docker:dev:logs:workers
+```
+
+**Verificar que workers están procesando:**
+```bash
+# Crear lista via API
+curl -X POST http://localhost:3000/api/todolists \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Test List"}'
+
+# Ver logs - deberías ver:
+# Worker [worker-1] - Processing outbound job: PUSH_NEW_LIST
+# Worker [worker-2] - Processing inbound job: CREATE_LOCAL_LIST
+```
+
+**Verificar estado de colas:**
+```typescript
+// Implementado en health endpoint
+@Get('/health')
+async health() {
+  return {
+    queues: {
+      inbound: await this.inboundQueue.getJobCounts(),
+      // { active: 2, waiting: 5, completed: 150, failed: 3 }
+      outbound: await this.outboundQueue.getJobCounts(),
+    }
+  };
+}
+```
+
+### Configuración de Concurrencia (Futuro)
+
+Actualmente: 1 job a la vez por worker (default)
+
+**Para procesar múltiples jobs simultáneamente:**
+```typescript
+// src/sync/processors/inbound.processor.ts
+@Process({ concurrency: 5 })  // ← Procesar 5 jobs en paralelo
+async handleInboundJob(job: Job<InboundJob>): Promise<void> {
+  // ...
+}
+```
+
+**Cálculo de capacidad:**
+```
+2 workers × 5 concurrency = 10 jobs simultáneos
+```
+
+**Cuándo usar concurrencia:**
+- ✅ Trabajos I/O-bound (llamadas a DB, APIs)
+- ✅ Workers con buena RAM/CPU
+- ❌ Trabajos CPU-intensive (mejor más workers, menos concurrencia)
+
+### Variables de Entorno por Worker
+
+Cada worker tiene identificador único:
+```yaml
+worker-1:
+  environment:
+    - WORKER_NAME=worker-1
+worker-2:
+  environment:
+    - WORKER_NAME=worker-2
+```
+
+**Útil para:**
+- Logs diferenciados
+- Métricas por worker
+- Debugging (identificar qué worker procesó qué)
+
+**Ejemplo en logs:**
+```
+Worker [worker-1] - Processing outbound job: PUSH_NEW_LIST for local TodoList ID: 5
+Worker [worker-2] - Processing inbound job: CREATE_LOCAL_LIST for external ID: abc-123
+```
+
+### Limitaciones y Consideraciones
+
+**1. Volúmenes compartidos:**
+- Todos los contenedores comparten volúmenes de Postgres/Redis
+- No hay conflictos (Bull maneja concurrencia)
+- Workers compiten por jobs (comportamiento deseado)
+
+**2. Sincronización de node_modules:**
+- En desarrollo, `node_modules` es volumen anónimo
+- Evita conflictos entre host y contenedor
+- Primera vez: `npm install` se ejecuta en contenedor
+
+**3. Escalado dinámico:**
+```bash
+# Aumentar workers en caliente
+docker-compose -f docker-compose.prod.yml up -d --scale worker=10
+
+# Reducir workers
+docker-compose -f docker-compose.prod.yml up -d --scale worker=1
+```
+
+**4. Actualización sin downtime:**
+```bash
+# Rolling update (requiere multiple APIs)
+docker-compose -f docker-compose.prod.yml up -d --no-deps --build api
+
+# Workers se actualizan sin afectar API
+docker-compose -f docker-compose.prod.yml up -d --no-deps --build worker-1
+```
+
+### Métricas y Observabilidad
+
+**Logs estructurados por servicio:**
+```
+[API] [2024-01-20 10:00:00] POST /api/todolists 201 - 45ms
+[Worker-1] [2024-01-20 10:00:01] Processing outbound job: PUSH_NEW_LIST
+[Worker-2] [2024-01-20 10:00:01] Processing inbound job: UPDATE_LOCAL_ITEM
+```
+
+**Métricas recomendadas (futuro):**
+```typescript
+- worker.jobs.processed (counter, por worker)
+- worker.jobs.duration_ms (histogram)
+- worker.jobs.failed (counter)
+- worker.queue.size (gauge, por cola)
+- worker.cpu_usage (gauge)
+- worker.memory_usage (gauge)
+```
+
+---
+
 ## Conclusion
 
 This synchronization implementation balances **pragmatism with production-readiness**. While not perfect (no system is), it:

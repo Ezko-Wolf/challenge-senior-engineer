@@ -1,3 +1,3 @@
 export class UpdateTodoListDto {
-  name: string;
+  name?: string;
 }

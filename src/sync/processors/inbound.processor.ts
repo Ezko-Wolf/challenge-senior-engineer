@@ -1,0 +1,248 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access */
+
+import { Process, Processor } from '@nestjs/bull';
+import { Logger } from '@nestjs/common';
+import { Job } from 'bull';
+import { InboundJob, QUEUE_NAMES } from '../interfaces/job.interface';
+import { TodoListsService } from '../../todo_lists/todo_lists.service';
+import { TodoItemService } from '../../todo_item/todo_item.service';
+import { SyncRegisterService } from '../sync_register.service';
+import { ExternalTodoList } from '../../external-api/interfaces/external-todo-list.interface';
+import { ExternalTodoItem } from '../../external-api/interfaces/external-todo-item.interface';
+
+@Processor(QUEUE_NAMES.INBOUND)
+export class InboundProcessor {
+  private readonly logger = new Logger(InboundProcessor.name);
+
+  constructor(
+    private readonly todoListsService: TodoListsService,
+    private readonly todoItemService: TodoItemService,
+    private readonly syncRegisterService: SyncRegisterService,
+  ) {}
+
+  @Process()
+  async handleInboundJob(job: Job<InboundJob>): Promise<void> {
+    this.logger.log(
+      `Processing inbound job: ${job.data.type} for external ID: ${job.data.externalId}`,
+    );
+
+    try {
+      switch (job.data.type) {
+        case 'CREATE_LOCAL_LIST':
+          await this.createLocalList(job.data);
+          break;
+        case 'UPDATE_LOCAL_LIST':
+          await this.updateLocalList(job.data);
+          break;
+        case 'DELETE_LOCAL_LIST':
+          await this.deleteLocalList(job.data);
+          break;
+        case 'CREATE_LOCAL_ITEM':
+          await this.createLocalItem(job.data);
+          break;
+        case 'UPDATE_LOCAL_ITEM':
+          await this.updateLocalItem(job.data);
+          break;
+        case 'DELETE_LOCAL_ITEM':
+          await this.deleteLocalItem(job.data);
+          break;
+        default:
+          this.logger.warn(
+            `Unknown job type: ${(job.data as { type: string }).type}`,
+          );
+      }
+
+      this.logger.log(
+        `Successfully processed inbound job: ${job.data.type} for external ID: ${job.data.externalId}`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to process inbound job: ${job.data.type} for external ID: ${job.data.externalId}`,
+        error.stack,
+      );
+      throw error; // Re-throw to trigger Bull's retry mechanism
+    }
+  }
+
+  private async createLocalList(jobData: InboundJob): Promise<void> {
+    const externalList = jobData.externalData as ExternalTodoList;
+
+    // Check if list already exists by external_id using SyncRegister
+    const existingLocalId =
+      await this.syncRegisterService.findLocalIdByExternalId(
+        externalList.id,
+        'TodoList',
+      );
+
+    if (existingLocalId) {
+      this.logger.warn(
+        `List with external_id ${externalList.id} already exists locally with id ${existingLocalId}`,
+      );
+      return;
+    }
+
+    // Create the list
+    const newList = await this.todoListsService.create({
+      name: externalList.name,
+    });
+
+    // Register the mapping in SyncRegister
+    await this.syncRegisterService.upsert(
+      newList.id,
+      externalList.id,
+      'TodoList',
+    );
+
+    this.logger.log(
+      `Created local list with id ${newList.id} from external id ${externalList.id}`,
+    );
+
+    // Create items if any
+    if (externalList.items && externalList.items.length > 0) {
+      for (const item of externalList.items) {
+        const newItem = await this.todoItemService.create({
+          title: item.description,
+          description: item.description,
+          done: item.completed,
+          todoListId: newList.id,
+        });
+
+        // Register the item mapping in SyncRegister
+        await this.syncRegisterService.upsert(newItem.id, item.id, 'TodoItem');
+      }
+      this.logger.log(
+        `Created ${externalList.items.length} items for list ${newList.id}`,
+      );
+    }
+  }
+
+  private async updateLocalList(jobData: InboundJob): Promise<void> {
+    const externalList = jobData.externalData as ExternalTodoList;
+
+    // Find local list by external_id using SyncRegister
+    const localId = await this.syncRegisterService.findLocalIdByExternalId(
+      externalList.id,
+      'TodoList',
+    );
+
+    if (!localId) {
+      this.logger.warn(
+        `List with external_id ${externalList.id} not found locally. Creating it instead.`,
+      );
+      await this.createLocalList(jobData);
+      return;
+    }
+
+    // Update the list
+    await this.todoListsService.update(localId, {
+      name: externalList.name,
+    });
+
+    this.logger.log(
+      `Updated local list ${localId} from external id ${externalList.id}`,
+    );
+  }
+
+  private async deleteLocalList(jobData: InboundJob): Promise<void> {
+    const externalList = jobData.externalData as ExternalTodoList;
+
+    // Find local list by external_id using SyncRegister
+    const localId = await this.syncRegisterService.findLocalIdByExternalId(
+      externalList.id,
+      'TodoList',
+    );
+
+    if (!localId) {
+      this.logger.warn(
+        `List with external_id ${externalList.id} not found locally. Nothing to delete.`,
+      );
+      return;
+    }
+
+    await this.todoListsService.delete(localId);
+
+    // Delete the sync register entry
+    await this.syncRegisterService.deleteByLocalId(localId, 'TodoList');
+
+    this.logger.log(
+      `Deleted local list ${localId} from external id ${externalList.id}`,
+    );
+  }
+
+  private async createLocalItem(jobData: InboundJob): Promise<void> {
+    const externalItem = jobData.externalData as ExternalTodoItem;
+
+    // Check if item already exists by external_id using SyncRegister
+    const existingLocalId =
+      await this.syncRegisterService.findLocalIdByExternalId(
+        externalItem.id,
+        'TodoItem',
+      );
+
+    if (existingLocalId) {
+      this.logger.warn(
+        `Item with external_id ${externalItem.id} already exists locally with id ${existingLocalId}`,
+      );
+      return;
+    }
+
+    // We need to find the local list by its external_id
+    // For now, we'll skip this and assume the item creation happens via list creation
+    this.logger.warn(
+      `Cannot create standalone item without knowing parent list mapping. External item id: ${externalItem.id}`,
+    );
+  }
+
+  private async updateLocalItem(jobData: InboundJob): Promise<void> {
+    const externalItem = jobData.externalData as ExternalTodoItem;
+
+    // Find local item by external_id using SyncRegister
+    const localId = await this.syncRegisterService.findLocalIdByExternalId(
+      externalItem.id,
+      'TodoItem',
+    );
+
+    if (!localId) {
+      this.logger.warn(
+        `Item with external_id ${externalItem.id} not found locally. Cannot update.`,
+      );
+      return;
+    }
+
+    await this.todoItemService.update(localId, {
+      title: externalItem.description,
+      description: externalItem.description,
+      done: externalItem.completed,
+    });
+
+    this.logger.log(
+      `Updated local item ${localId} from external id ${externalItem.id}`,
+    );
+  }
+
+  private async deleteLocalItem(jobData: InboundJob): Promise<void> {
+    const externalItem = jobData.externalData as ExternalTodoItem;
+
+    // Find local item by external_id using SyncRegister
+    const localId = await this.syncRegisterService.findLocalIdByExternalId(
+      externalItem.id,
+      'TodoItem',
+    );
+
+    if (!localId) {
+      this.logger.warn(
+        `Item with external_id ${externalItem.id} not found locally. Nothing to delete.`,
+      );
+      return;
+    }
+
+    await this.todoItemService.delete(localId);
+
+    // Delete the sync register entry
+    await this.syncRegisterService.deleteByLocalId(localId, 'TodoItem');
+
+    this.logger.log(
+      `Deleted local item ${localId} from external id ${externalItem.id}`,
+    );
+  }
+}
