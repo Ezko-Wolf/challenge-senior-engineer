@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { Queue } from 'bull';
 import { ExternalApiService } from '../external-api/external-api.service';
 import { SyncRegisterService } from './sync_register.service';
@@ -23,9 +22,9 @@ export class SyncService {
   ) {}
 
   /**
-   * Polling strategy: Pull changes from external API every minute
+   * Pull changes from external API and enqueue sync jobs.
+   * Called by SyncScheduler (in workers) or manually for testing.
    */
-  @Cron(CronExpression.EVERY_MINUTE)
   async pullFromExternal(): Promise<void> {
     this.logger.debug('Starting pull from external API');
 

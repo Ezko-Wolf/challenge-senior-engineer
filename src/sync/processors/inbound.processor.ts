@@ -8,6 +8,7 @@ import { TodoListsService } from '../../todo_lists/todo_lists.service';
 import { TodoItemService } from '../../todo_item/todo_item.service';
 import { SyncRegisterService } from '../sync_register.service';
 import { ConflictResolutionService } from '../strategies/conflict-resolution.service';
+import { ChecksumService } from '../strategies/checksum.service';
 import { ExternalTodoList } from '../../external-api/interfaces/external-todo-list.interface';
 import { ExternalTodoItem } from '../../external-api/interfaces/external-todo-item.interface';
 
@@ -20,9 +21,20 @@ export class InboundProcessor {
     private readonly todoItemService: TodoItemService,
     private readonly syncRegisterService: SyncRegisterService,
     private readonly conflictResolutionService: ConflictResolutionService,
-  ) {}
+    private readonly checksumService: ChecksumService,
+  ) {
+    this.logger.log(
+      `✅ InboundProcessor initialized and listening to queue: ${QUEUE_NAMES.INBOUND}`,
+    );
+  }
 
-  @Process()
+  // Handle all inbound job types
+  @Process('CREATE_LOCAL_LIST')
+  @Process('UPDATE_LOCAL_LIST')
+  @Process('DELETE_LOCAL_LIST')
+  @Process('CREATE_LOCAL_ITEM')
+  @Process('UPDATE_LOCAL_ITEM')
+  @Process('DELETE_LOCAL_ITEM')
   async handleInboundJob(job: Job<InboundJob>): Promise<void> {
     this.logger.log(
       `Processing inbound job: ${job.data.type} for external ID: ${job.data.externalId}`,
@@ -88,11 +100,16 @@ export class InboundProcessor {
       name: externalList.name,
     });
 
+    // Calculate checksum for the external list
+    const checkSync = this.checksumService.calculateForList(externalList);
+
     // Register the mapping in SyncRegister
     await this.syncRegisterService.upsert(
       newList.id,
       externalList.id,
       'TodoList',
+      'external-api',
+      checkSync,
     );
 
     this.logger.log(
@@ -109,8 +126,17 @@ export class InboundProcessor {
           todoListId: newList.id,
         });
 
+        // Calculate checksum for the external item
+        const itemCheckSync = this.checksumService.calculateForItem(item);
+
         // Register the item mapping in SyncRegister
-        await this.syncRegisterService.upsert(newItem.id, item.id, 'TodoItem');
+        await this.syncRegisterService.upsert(
+          newItem.id,
+          item.id,
+          'TodoItem',
+          'external-api',
+          itemCheckSync,
+        );
       }
       this.logger.log(
         `Created ${externalList.items.length} items for list ${newList.id}`,
@@ -168,11 +194,15 @@ export class InboundProcessor {
           this.logger.log(
             `Conflict resolved: keeping local version for list ${localId}`,
           );
+          // Calculate checksum for the external list
+          const checkSync = this.checksumService.calculateForList(externalList);
           // Update sync register to mark as synced
           await this.syncRegisterService.upsert(
             localId,
             externalList.id,
             'TodoList',
+            'external-api',
+            checkSync,
           );
           return;
         } else if (resolution === 'manual_review') {
@@ -195,8 +225,17 @@ export class InboundProcessor {
       name: externalList.name,
     });
 
+    // Calculate checksum for the external list
+    const checkSync = this.checksumService.calculateForList(externalList);
+
     // Update sync register
-    await this.syncRegisterService.upsert(localId, externalList.id, 'TodoList');
+    await this.syncRegisterService.upsert(
+      localId,
+      externalList.id,
+      'TodoList',
+      'external-api',
+      checkSync,
+    );
 
     this.logger.log(
       `Updated local list ${localId} from external id ${externalList.id}`,
@@ -274,6 +313,18 @@ export class InboundProcessor {
       description: externalItem.description,
       done: externalItem.completed,
     });
+
+    // Calculate checksum for the external item
+    const checkSync = this.checksumService.calculateForItem(externalItem);
+
+    // Update sync register
+    await this.syncRegisterService.upsert(
+      localId,
+      externalItem.id,
+      'TodoItem',
+      'external-api',
+      checkSync,
+    );
 
     this.logger.log(
       `Updated local item ${localId} from external id ${externalItem.id}`,

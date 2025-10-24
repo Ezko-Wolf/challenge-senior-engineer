@@ -1,12 +1,13 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
+import { WorkerAppModule } from './worker-app.module';
 import { Logger } from '@nestjs/common';
 
 async function bootstrap() {
   const logger = new Logger('Worker');
 
   // Crear contexto de aplicación sin HTTP server
-  const app = await NestFactory.createApplicationContext(AppModule);
+  // Usa WorkerAppModule que incluye SyncSchedulerModule para cron jobs
+  const app = await NestFactory.createApplicationContext(WorkerAppModule);
 
   const workerName = process.env.WORKER_NAME || 'worker';
   const nodeEnv = process.env.NODE_ENV || 'development';

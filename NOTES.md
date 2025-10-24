@@ -1309,6 +1309,183 @@ docker-compose -f docker-compose.prod.yml up -d --no-deps --build worker-1
 
 ---
 
+## Resolución de Dependencias Circulares: Services vs SyncModule
+
+### Problema Original
+
+Inicialmente, existía una dependencia circular entre módulos:
+
+```
+TodoListsModule → SyncModule (controllers necesitan SyncService)
+     ↑                 ↓
+     └─────────────────┘
+   SyncModule → TodoListsModule (processors necesitan TodoListsService)
+```
+
+**Error:**
+```
+UnknownDependenciesException: Nest can't resolve dependencies of TodoListsController (TodoListsService, SyncService)
+```
+
+### Solución Implementada: Services Encolan Directamente
+
+**Decisión:** Los services encolan trabajos directamente en Bull Queue sin usar SyncService
+
+**Arquitectura resultante:**
+```
+Controllers → Services → Bull Queue → Workers (Processors)
+                            ↑            ↓
+                            └────────────┘
+                         (SyncModule importa TodoListsModule)
+```
+
+**Implementación:**
+```typescript
+// TodoListsService
+constructor(
+  private readonly repository: Repository<TodoList>,
+  @InjectQueue('outbound') private readonly queue: Queue,  // ← Direct Bull injection
+) {}
+
+async create(dto: CreateTodoListDto): Promise<TodoList> {
+  const entity = await this.repository.save(...);
+
+  // Enqueue directly, no SyncService needed
+  await this.queue.add('PUSH_NEW_LIST', {
+    type: 'PUSH_NEW_LIST',
+    entityType: 'TodoList',
+    localData: entity,
+    timestamp: new Date(),
+  }, {
+    jobId: `PUSH_NEW_LIST-TodoList-${entity.id}`,
+    attempts: 5,
+    backoff: { type: 'exponential', delay: 2000 },
+  });
+
+  return entity;
+}
+```
+
+**Módulos actualizados:**
+```typescript
+// TodoListsModule
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([TodoList]),
+    BullModule.registerQueue({ name: 'outbound' }),  // ← Import Bull directly
+  ],
+  // NO importa SyncModule
+})
+
+// SyncModule
+@Module({
+  imports: [
+    TodoListsModule,  // ← Processors need TodoListsService
+    TodoItemModule,   // ← Processors need TodoItemService
+  ],
+})
+```
+
+### Beneficios de esta Solución
+
+✅ **No hay dependencia circular:**
+- `TodoListsModule` → `BullModule` (solo la queue)
+- `SyncModule` → `TodoListsModule` (processors necesitan services)
+- Flujo unidireccional: Services → Queue → Processors
+
+✅ **No usa `forwardRef()`:**
+- `forwardRef()` es un parche, no resuelve el problema de diseño
+- Puede causar problemas difíciles de debuggear
+- Indica que la arquitectura necesita mejorarse
+
+✅ **Separation of Concerns:**
+- Controllers: Manejo de HTTP
+- Services: Lógica de negocio + encolado
+- Processors: Procesamiento asíncrono
+- Cada uno tiene una responsabilidad clara
+
+✅ **Testeable:**
+```typescript
+// Mock Bull Queue en tests
+const mockQueue = {
+  add: jest.fn(),
+};
+
+const module = await Test.createTestingModule({
+  providers: [
+    TodoListsService,
+    { provide: getQueueToken('outbound'), useValue: mockQueue },
+  ],
+}).compile();
+```
+
+### Alternativa Considerada: Event-Driven Architecture
+
+**Patrón Event-Driven:**
+```typescript
+// Controller emite evento
+@Post()
+async create(@Body() dto: CreateTodoListDto) {
+  const entity = await this.service.create(dto);
+  this.eventEmitter.emit('todolist.created', entity);  // ← Event
+  return entity;
+}
+
+// SyncService escucha evento
+@OnEvent('todolist.created')
+async handleCreated(entity: TodoList) {
+  await this.pushToExternal('PUSH_NEW_LIST', 'TodoList', entity);
+}
+```
+
+**Ventajas:**
+- ✅ Desacoplamiento total
+- ✅ Múltiples listeners posibles (auditoría, notificaciones, etc.)
+- ✅ Sigue principios SOLID (SRP, OCP)
+- ✅ Patrón de producción estándar
+
+**Por qué NO se implementó:**
+- ⚠️ Mayor complejidad para el porte del proyecto
+- ⚠️ Más archivos y configuración
+- ⚠️ Overhead mínimo pero existente (+1 event hop)
+- ⚠️ Requiere `@nestjs/event-emitter` como dependencia adicional
+
+**Decisión:** Mantener simple
+- El proyecto es un challenge técnico, no producción
+- La solución actual es suficiente y profesional
+- Event-driven se puede agregar después sin refactoring mayor
+- **Prioridad: Pragmatismo sobre over-engineering**
+
+### Comparación de Soluciones
+
+| Solución | Complejidad | Acoplamiento | Testeable | Escalable | Recomendada para |
+|----------|-------------|--------------|-----------|-----------|------------------|
+| **forwardRef()** | Baja | Alto | Media | Baja | ❌ Nunca (es un parche) |
+| **Services → Queue** | Baja | Bajo | Alta | Alta | ✅ Este proyecto |
+| **Event-Driven** | Media | Muy Bajo | Alta | Muy Alta | ✅ Producción con múltiples listeners |
+
+### Lecciones Aprendidas
+
+1. **Las dependencias circulares indican mal diseño:**
+   - Si dos módulos se necesitan mutuamente, probablemente hay un problema arquitectónico
+   - Solución: Buscar el flujo de datos real y hacer imports unidireccionales
+
+2. **forwardRef() es un code smell:**
+   - Si necesitas `forwardRef()`, pregúntate por qué existe la circular dependency
+   - Casi siempre hay una solución mejor refactorizando
+
+3. **Bull Queue actúa como mediador:**
+   - Services encolani trabajos (producers)
+   - Processors consumen trabajos (consumers)
+   - La queue desacopla ambos lados naturalmente
+
+4. **KISS (Keep It Simple, Stupid):**
+   - Event-driven es mejor técnicamente
+   - Pero para este porte de proyecto, es over-engineering
+   - La solución simple funciona perfectamente
+
+---
+
 ## Conclusion
 
 This synchronization implementation balances **pragmatism with production-readiness**. While not perfect (no system is), it:

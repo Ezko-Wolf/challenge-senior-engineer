@@ -3,9 +3,15 @@ import { TodoListsController } from './todo_lists.controller';
 import { TodoListsService } from './todo_lists.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { TodoList } from './todo_list.entity';
+import { BullModule } from '@nestjs/bull';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([TodoList])],
+  imports: [
+    TypeOrmModule.forFeature([TodoList]),
+    BullModule.registerQueue({
+      name: 'outbound',
+    }),
+  ],
   controllers: [TodoListsController],
   providers: [TodoListsService],
   exports: [TodoListsService],

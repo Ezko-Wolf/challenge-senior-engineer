@@ -46,7 +46,7 @@ export class SyncRegister {
   @Column()
   externalId: string;
 
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   checkSync: string | null; // MD5 hash del estado de la entidad
 
   @Column({ type: 'timestamp' })

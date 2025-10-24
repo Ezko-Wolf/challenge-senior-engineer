@@ -20,9 +20,19 @@ export class OutboundProcessor {
     private readonly todoListsService: TodoListsService,
     private readonly todoItemService: TodoItemService,
     private readonly syncRegisterService: SyncRegisterService,
-  ) {}
+  ) {
+    this.logger.log(
+      `✅ OutboundProcessor initialized and listening to queue: ${QUEUE_NAMES.OUTBOUND}`,
+    );
+  }
 
-  @Process()
+  // Handle all outbound job types
+  @Process('PUSH_NEW_LIST')
+  @Process('PUSH_UPDATE_LIST')
+  @Process('PUSH_DELETE_LIST')
+  @Process('PUSH_NEW_ITEM')
+  @Process('PUSH_UPDATE_ITEM')
+  @Process('PUSH_DELETE_ITEM')
   async handleOutboundJob(job: Job<OutboundJob>): Promise<void> {
     this.logger.log(
       `Processing outbound job: ${job.data.type} for local ${job.data.entityType} ID: ${job.data.localId}`,

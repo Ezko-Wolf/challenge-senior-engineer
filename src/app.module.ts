@@ -7,17 +7,26 @@ import { TodoItemModule } from './todo_item/todo_Item.module';
 import { SyncRegister } from './sync/sync_register.entity';
 import { ExternalApiModule } from './external-api/external-api.module';
 import { SyncModule } from './sync/sync.module';
+import { SyncSchedulerModule } from './sync/sync-scheduler.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { BullModule } from '@nestjs/bull';
-import { ScheduleModule } from '@nestjs/schedule';
 
+/**
+ * Root module for API server.
+ *
+ * Architecture:
+ * - API: HTTP endpoints + Cron polling (1 instance)
+ * - Workers: Job processing only (N instances)
+ *
+ * Includes SyncSchedulerModule for polling external API every minute.
+ * Workers use WorkerAppModule which does NOT include SyncSchedulerModule.
+ */
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
     }),
-    ScheduleModule.forRoot(),
     BullModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
@@ -32,6 +41,7 @@ import { ScheduleModule } from '@nestjs/schedule';
     TodoItemModule,
     ExternalApiModule,
     SyncModule,
+    SyncSchedulerModule, // API polls external API every minute
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
