@@ -6,6 +6,7 @@ import { TodoListsService } from '../../todo_lists/todo_lists.service';
 import { TodoItemService } from '../../todo_item/todo_item.service';
 import { SyncRegisterService } from '../sync_register.service';
 import { ConflictResolutionService } from '../strategies/conflict-resolution.service';
+import { ChecksumService } from '../strategies/checksum.service';
 import { Job } from 'bull';
 import { InboundJob } from '../interfaces/job.interface';
 import { ExternalTodoList } from '../../external-api/interfaces/external-todo-list.interface';
@@ -48,6 +49,11 @@ describe('InboundProcessor', () => {
     resolveConflict: jest.fn(),
   };
 
+  const mockChecksumService = {
+    calculateForList: jest.fn().mockReturnValue('checksum-list-123'),
+    calculateForItem: jest.fn().mockReturnValue('checksum-item-456'),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -67,6 +73,10 @@ describe('InboundProcessor', () => {
         {
           provide: ConflictResolutionService,
           useValue: mockConflictResolutionService,
+        },
+        {
+          provide: ChecksumService,
+          useValue: mockChecksumService,
         },
       ],
     }).compile();
@@ -150,6 +160,8 @@ describe('InboundProcessor', () => {
         1,
         'ext-1',
         'TodoList',
+        'external-api',
+        expect.any(String), // checksum
       );
       expect(todoItemService.create).toHaveBeenCalledWith({
         title: 'Test Item',
@@ -157,10 +169,14 @@ describe('InboundProcessor', () => {
         done: false,
         todoListId: 1,
       });
-      expect(syncRegisterService.upsert).toHaveBeenCalledWith(
+      // Verifica que se llamó para el item también
+      expect(syncRegisterService.upsert).toHaveBeenNthCalledWith(
+        2, // Segunda llamada (primera es para la lista)
         1, // ID del item creado
         'item-1',
         'TodoItem',
+        'external-api',
+        'checksum-item-456',
       );
     });
 

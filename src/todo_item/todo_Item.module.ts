@@ -5,13 +5,14 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { TodoItem } from './todo_item.entity';
 import { TodoListsModule } from '../todo_lists/todo_lists.module';
 import { BullModule } from '@nestjs/bull';
+import { QUEUE_NAMES } from '../sync/interfaces/job.interface';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([TodoItem]),
     TodoListsModule,
     BullModule.registerQueue({
-      name: 'outbound',
+      name: QUEUE_NAMES.OUTBOUND,
     }),
   ],
   controllers: [TodoItemController],

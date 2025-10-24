@@ -102,16 +102,30 @@ export class SyncRegisterService {
     externalSystem = 'external-api',
     checkSync?: string,
   ): Promise<SyncRegister> {
-    // Try to find existing sync register
-    const existing = await this.findByLocalId(
+    // Try to find existing sync register by localId
+    let existing = await this.findByLocalId(
       localId,
       entityType,
       externalSystem,
     );
 
+    // If not found by localId, try to find by externalId (race condition prevention)
+    if (!existing) {
+      existing = await this.findByExternalId(
+        externalId,
+        entityType,
+        externalSystem,
+      );
+    }
+
     if (existing) {
       // Update existing
       existing.externalId = externalId;
+      if (entityType === 'TodoList') {
+        existing.todoListId = localId;
+      } else {
+        existing.todoItemId = localId;
+      }
       existing.lastSyncedAt = new Date();
       existing.syncStatus = 'synced';
       if (checkSync) {

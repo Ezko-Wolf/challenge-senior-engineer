@@ -6,14 +6,14 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { TodoItem } from '../todo_item.entity';
 import { mockTodoLists } from './mocked_data';
 import { TodoListsService } from '../../todo_lists/todo_lists.service';
-import { SyncService } from '../../sync/sync.service';
+import { getQueueToken } from '@nestjs/bull';
 
 describe('TodoItemController', () => {
   let app: INestApplication;
   let todoItemController: TodoItemController;
   let todoItemRepositoryMock: jest.Mocked<Record<string, jest.Mock>>;
   let todoListsServiceMock: jest.Mocked<Record<string, jest.Mock>>;
-  let syncServiceMock: jest.Mocked<Partial<SyncService>>;
+  let outboundQueueMock: jest.Mocked<Record<string, jest.Mock>>;
 
   beforeEach(async () => {
     todoItemRepositoryMock = {
@@ -28,8 +28,8 @@ describe('TodoItemController', () => {
       get: jest.fn(),
     };
 
-    syncServiceMock = {
-      pushToExternal: jest.fn(),
+    outboundQueueMock = {
+      add: jest.fn().mockResolvedValue({}),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -45,8 +45,8 @@ describe('TodoItemController', () => {
           useValue: todoListsServiceMock,
         },
         {
-          provide: SyncService,
-          useValue: syncServiceMock,
+          provide: getQueueToken('sync-outbound'),
+          useValue: outboundQueueMock,
         },
       ],
     }).compile();

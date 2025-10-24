@@ -37,7 +37,10 @@ export interface OutboundJob {
 }
 
 // Queue Names
+// Buenas prácticas: Usar nombres descriptivos y consistentes sin sufijos redundantes
+// Bull ya añade el prefijo 'bull:' automáticamente
+
 export const QUEUE_NAMES = {
-  INBOUND: 'inbound-queue',
-  OUTBOUND: 'outbound-queue',
+  INBOUND: 'sync-inbound',
+  OUTBOUND: 'sync-outbound',
 } as const;

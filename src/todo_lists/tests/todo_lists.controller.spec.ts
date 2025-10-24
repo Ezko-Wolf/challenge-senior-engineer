@@ -1,16 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { TodoListsController } from './todo_lists.controller';
-import { TodoListsService } from './todo_lists.service';
+import { TodoListsController } from '../todo_lists.controller';
+import { TodoListsService } from '../todo_lists.service';
 import { INestApplication } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { TodoList } from './todo_list.entity';
-import { SyncService } from '../sync/sync.service';
+import { TodoList } from '../todo_list.entity';
+import { getQueueToken } from '@nestjs/bull';
 
 describe('TodoListsController', () => {
   let app: INestApplication;
   let todoListsController: TodoListsController;
   let todoListRepositoryMock: jest.Mocked<Record<string, jest.Mock>>;
-  let syncServiceMock: jest.Mocked<Partial<SyncService>>;
+  let outboundQueueMock: jest.Mocked<Record<string, jest.Mock>>;
 
   beforeEach(async () => {
     todoListRepositoryMock = {
@@ -23,8 +23,8 @@ describe('TodoListsController', () => {
       create: jest.fn(),
     };
 
-    syncServiceMock = {
-      pushToExternal: jest.fn(),
+    outboundQueueMock = {
+      add: jest.fn().mockResolvedValue({}),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -36,8 +36,8 @@ describe('TodoListsController', () => {
           useValue: todoListRepositoryMock,
         },
         {
-          provide: SyncService,
-          useValue: syncServiceMock,
+          provide: getQueueToken('sync-outbound'),
+          useValue: outboundQueueMock,
         },
       ],
     }).compile();
@@ -164,17 +164,12 @@ describe('TodoListsController', () => {
         todoItems: [],
       };
 
-      // Mock para get() que usa findOneBy
-      todoListRepositoryMock.findOneBy.mockResolvedValue(mockTodoList);
       // Mock para delete() que usa findOne con relations
       todoListRepositoryMock.findOne.mockResolvedValue(mockTodoList);
       todoListRepositoryMock.softRemove.mockResolvedValue(mockTodoList);
 
       await todoListsController.delete({ todoListId });
 
-      expect(todoListRepositoryMock.findOneBy).toHaveBeenCalledWith({
-        id: todoListId,
-      });
       expect(todoListRepositoryMock.findOne).toHaveBeenCalledWith({
         where: { id: todoListId },
         relations: ['todoItems'],

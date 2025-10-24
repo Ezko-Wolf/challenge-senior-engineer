@@ -1486,6 +1486,299 @@ async handleCreated(entity: TodoList) {
 
 ---
 
+## Responsabilidad de Encolado de Sync: Controllers vs Services
+
+### Problema: Ciclo Infinito en Sincronización
+
+**Síntoma detectado:**
+```
+FLUJO INCORRECTO:
+1. API Externa notifica cambio → Inbound Queue
+2. InboundProcessor llama a todoListsService.create()
+3. Service encola trabajo → Outbound Queue  ❌ PROBLEMA
+4. OutboundProcessor envía a API Externa
+5. API Externa detecta cambio → Inbound Queue
+6. ∞ Ciclo infinito
+```
+
+**Causa raíz:**
+Los servicios de dominio (`TodoListsService`, `TodoItemService`) tenían lógica de sincronización mezclada con lógica de negocio. Encolaban trabajos outbound **siempre**, sin importar el origen de la operación (usuario HTTP o sincronización externa).
+
+```typescript
+// ❌ Implementación problemática
+class TodoListsService {
+  async create(dto: CreateTodoListDto): Promise<TodoList> {
+    const saved = await this.repository.save(...);
+
+    // Esto se ejecuta SIEMPRE:
+    // - Cuando usuario hace POST
+    // - Cuando InboundProcessor sincroniza desde externa ❌
+    await this.outboundQueue.add('PUSH_NEW_LIST', saved);
+
+    return saved;
+  }
+}
+```
+
+### Decisión: Mover Lógica de Sync a Controllers
+
+**Solución implementada:**
+```
+FLUJO CORRECTO:
+Usuario POST → Controller → Service (solo DB) → Controller encola Outbound ✅
+API Externa → Inbound → Processor → Service (solo DB) → NO encola ✅
+```
+
+**Implementación:**
+```typescript
+// ✅ Service limpio (solo dominio)
+class TodoListsService {
+  async create(dto: CreateTodoListDto): Promise<TodoList> {
+    const saved = await this.repository.save(...);
+    return saved;  // ← Sin lógica de sync
+  }
+}
+
+// ✅ Controller maneja sync
+class TodoListsController {
+  constructor(
+    private service: TodoListsService,
+    @InjectQueue('outbound') private queue: Queue,
+  ) {}
+
+  @Post()
+  async create(@Body() dto: CreateTodoListDto) {
+    const created = await this.service.create(dto);
+
+    // Solo encola cuando viene de HTTP (usuario)
+    await this.enqueueOutboundSync('PUSH_NEW_LIST', created);
+
+    return created;
+  }
+
+  private async enqueueOutboundSync(operation, entity) {
+    await this.queue.add(operation, {
+      type: operation,
+      entityType: 'TodoList',
+      localId: entity.id,
+      localData: entity,
+      timestamp: new Date(),
+    }, {
+      jobId: `${operation}-TodoList-${entity.id}`,
+      attempts: 5,
+      backoff: { type: 'exponential', delay: 2000 },
+    });
+  }
+}
+```
+
+### Arquitectura Resultante
+
+```
+┌────────────────────────────────────────────────────────┐
+│ FLUJO 1: Usuario modifica localmente                   │
+└────────────────────────────────────────────────────────┘
+Usuario HTTP Request
+    ↓
+TodoListsController.create()
+    ├─→ todoListsService.create()  (guarda en DB)
+    └─→ enqueueOutboundSync()     (encola para API externa)
+            ↓
+        Outbound Queue
+            ↓
+        OutboundProcessor → External API ✅
+
+┌────────────────────────────────────────────────────────┐
+│ FLUJO 2: API externa notifica cambio (NO HAY CICLO)    │
+└────────────────────────────────────────────────────────┘
+External API
+    ↓
+SyncScheduler (polling)
+    ↓
+SyncService.pullFromExternal()
+    ↓
+Inbound Queue
+    ↓
+InboundProcessor.createLocalList()
+    ↓
+todoListsService.create()  (SOLO guarda en DB)
+    ↓
+FIN ✅ (no encola outbound, ciclo evitado)
+```
+
+### Justificación: ¿Por qué Controllers y no Services?
+
+#### Opción A: skipSync parameter (❌ Rechazada)
+```typescript
+// ❌ Mala práctica: contamina interfaz del service
+service.create(dto, { skipSync: true });
+```
+**Problemas:**
+- Parámetro que solo importa en un contexto específico
+- Service necesita saber sobre sincronización (viola SRP)
+- Fácil olvidar pasar el parámetro
+
+#### Opción B: Eventos de dominio (✅ Ideal teóricamente)
+```typescript
+// Service emite evento
+this.eventEmitter.emit('todolist.created', entity);
+
+// Listener maneja sync
+@OnEvent('todolist.created')
+async handleCreated(entity) {
+  await this.queue.add('PUSH_NEW_LIST', entity);
+}
+```
+**Ventajas:**
+- ✅ Desacoplamiento total
+- ✅ Múltiples listeners posibles
+- ✅ SOLID principles
+
+**Por qué NO se implementó:**
+- ⚠️ Over-engineering para el alcance del proyecto
+- ⚠️ Dependencia adicional (`@nestjs/event-emitter`)
+- ⚠️ Mayor complejidad para beneficio marginal
+- ⚠️ Más archivos y configuración
+
+#### Opción C: Controllers manejan sync (✅ Elegida)
+```typescript
+// Controller orquesta service + sync
+const entity = await this.service.create(dto);
+await this.enqueueOutboundSync(entity);
+```
+**Ventajas:**
+- ✅ Simple y directo
+- ✅ Service queda limpio (solo dominio)
+- ✅ Controller orquesta (su responsabilidad natural)
+- ✅ Fácil de entender y testear
+- ✅ No requiere dependencias adicionales
+
+**Desventaja aceptable:**
+- ⚠️ Controllers tienen más responsabilidad
+- ⚠️ Código de encolado duplicado en TodoListsController y TodoItemController
+
+### Trade-off Documentado
+
+**Asumimos que la aplicación será pequeña:**
+- Pocos controllers (2-3 en este caso)
+- La duplicación de código es mínima
+- La simplicidad vale más que la abstracción perfecta
+
+**Si crece el proyecto:**
+- Agregar más controllers con sync → Refactor a Event-Driven
+- Necesitar múltiples listeners (auditoría, notificaciones) → Refactor a Event-Driven
+- El código actual facilita la migración (cambio localizado en controllers)
+
+### Comparación de Alternativas
+
+| Aspecto | skipSync param | Event-Driven | Controllers (✅) |
+|---------|---------------|--------------|------------------|
+| **Complejidad** | Baja | Media | Baja |
+| **Acoplamiento** | Alto (service sabe de sync) | Muy Bajo | Bajo |
+| **Escalabilidad** | Baja | Muy Alta | Media |
+| **Testeable** | Media | Alta | Alta |
+| **Mantenibilidad** | Baja | Alta | Media |
+| **Apropiado para** | ❌ Nunca | ✅ Apps grandes | ✅ Este proyecto |
+
+### Ventajas de Nuestra Solución
+
+1. **Service queda puro (Solo dominio):**
+```typescript
+class TodoListsService {
+  // Solo operaciones de DB, sin lógica de infraestructura
+  async create() { ... }
+  async update() { ... }
+  async delete() { ... }
+}
+```
+
+2. **InboundProcessor no dispara sync:**
+```typescript
+class InboundProcessor {
+  async createLocalList(externalData) {
+    // Llama a service directamente
+    const created = await this.todoListsService.create(dto);
+    // No pasa por controller → No encola outbound ✅
+  }
+}
+```
+
+3. **Controller orquesta (responsabilidad natural):**
+```typescript
+// Controllers orquestan flujos, no solo routean
+@Post()
+async create(@Body() dto) {
+  const entity = await this.service.create(dto);    // Dominio
+  await this.enqueueOutboundSync(entity);            // Infraestructura
+  return entity;
+}
+```
+
+4. **Fácil migración futura:**
+```typescript
+// Si decidimos migrar a eventos después:
+@Post()
+async create(@Body() dto) {
+  const entity = await this.service.create(dto);
+  this.eventEmitter.emit('todolist.created', entity);  // ← Solo cambiar esta línea
+  return entity;
+}
+```
+
+### Tests Actualizados
+
+**Service tests (más simples):**
+```typescript
+// Ya no necesita mock de Queue
+const module = await Test.createTestingModule({
+  providers: [
+    TodoListsService,
+    { provide: getRepositoryToken(TodoList), useValue: mockRepo },
+    // ← No más Queue mock
+  ],
+}).compile();
+```
+
+**Controller tests (verifican sync):**
+```typescript
+const module = await Test.createTestingModule({
+  controllers: [TodoListsController],
+  providers: [
+    TodoListsService,
+    { provide: getQueueToken('outbound'), useValue: mockQueue },
+  ],
+}).compile();
+
+it('should enqueue outbound job after create', async () => {
+  await controller.create({ name: 'Test' });
+  expect(mockQueue.add).toHaveBeenCalledWith('PUSH_NEW_LIST', ...);
+});
+```
+
+### Lecciones Aprendidas
+
+1. **KISS (Keep It Simple, Stupid):**
+   - La solución más simple que funciona es la mejor
+   - Event-Driven es "más correcto" pero innecesario aquí
+   - Pragmatismo > Purismo
+
+2. **Controllers pueden orquestar:**
+   - No solo routean requests
+   - Coordinan service + infraestructura (queues, events, etc.)
+   - Es una responsabilidad legítima según arquitectura hexagonal
+
+3. **Services deben ser puros:**
+   - Solo lógica de dominio y DB
+   - Sin dependencias de infraestructura (queues, external APIs)
+   - Facilita testing y reutilización
+
+4. **Refactor incremental es válido:**
+   - Empezar simple, refactorizar cuando crezca
+   - Mejor que over-engineer desde el inicio
+   - El código actual permite migración sin breaking changes
+
+---
+
 ## Conclusion
 
 This synchronization implementation balances **pragmatism with production-readiness**. While not perfect (no system is), it:
