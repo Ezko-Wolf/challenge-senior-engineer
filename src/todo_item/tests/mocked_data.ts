@@ -12,6 +12,7 @@ export const item1_list1: TodoItem = {
   created_at: mockDate,
   updated_at: mockDate,
   deleted_at: null,
+  version: 1,
 };
 
 export const item2_list1: TodoItem = {
@@ -23,6 +24,7 @@ export const item2_list1: TodoItem = {
   created_at: mockDate,
   updated_at: mockDate,
   deleted_at: null,
+  version: 1,
 };
 
 export const mockTodoLists: TodoList[] = [
@@ -33,6 +35,7 @@ export const mockTodoLists: TodoList[] = [
     created_at: mockDate,
     updated_at: mockDate,
     deleted_at: null,
+    version: 1,
   },
   {
     id: 2,
@@ -41,5 +44,6 @@ export const mockTodoLists: TodoList[] = [
     created_at: mockDate,
     updated_at: mockDate,
     deleted_at: null,
+    version: 1,
   },
 ];

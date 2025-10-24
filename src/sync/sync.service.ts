@@ -4,6 +4,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { Queue } from 'bull';
 import { ExternalApiService } from '../external-api/external-api.service';
 import { SyncRegisterService } from './sync_register.service';
+import { ChecksumService } from './strategies/checksum.service';
 import { QUEUE_NAMES, OutboundJob } from './interfaces/job.interface';
 import { TodoList } from '../todo_lists/todo_list.entity';
 import { TodoItem } from '../todo_item/todo_item.entity';
@@ -16,6 +17,7 @@ export class SyncService {
   constructor(
     private readonly externalApiService: ExternalApiService,
     private readonly syncRegisterService: SyncRegisterService,
+    private readonly checksumService: ChecksumService,
     @InjectQueue(QUEUE_NAMES.INBOUND) private readonly inboundQueue: Queue,
     @InjectQueue(QUEUE_NAMES.OUTBOUND) private readonly outboundQueue: Queue,
   ) {}
@@ -74,15 +76,17 @@ export class SyncService {
       return;
     }
 
-    // 2. List exists, check if it changed using checksum (TODO: implement checksum service)
-    // For now, we'll use updated_at comparison
-    const externalUpdatedAt = new Date(externalList.updated_at);
-    const lastSyncedAt = register.lastSyncedAt;
+    // 2. List exists, check if it changed using checksum
+    const currentChecksum = this.checksumService.calculateForList(externalList);
 
-    if (externalUpdatedAt > lastSyncedAt) {
+    if (currentChecksum !== register.checkSync) {
       // List changed, enqueue UPDATE job
       this.logger.debug(
-        `External list ${externalList.id} changed, enqueueing UPDATE job`,
+        `External list ${externalList.id} changed (checksum mismatch), enqueueing UPDATE job`,
+        {
+          oldChecksum: register.checkSync,
+          newChecksum: currentChecksum,
+        },
       );
 
       await this.inboundQueue.add('UPDATE_LOCAL_LIST', {
@@ -92,7 +96,9 @@ export class SyncService {
         timestamp: new Date(),
       });
     } else {
-      this.logger.debug(`List ${externalList.id} unchanged, skipping`);
+      this.logger.debug(
+        `List ${externalList.id} unchanged (checksum match), skipping`,
+      );
     }
   }
 

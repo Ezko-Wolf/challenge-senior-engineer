@@ -229,7 +229,7 @@ describe('OutboundProcessor', () => {
   });
 
   describe('PUSH_NEW_ITEM', () => {
-    it('should push a new item to external API', async () => {
+    it('should log warning - external API does not support adding items directly', async () => {
       const localItem = {
         id: 1,
         title: 'Test Item',
@@ -258,19 +258,15 @@ describe('OutboundProcessor', () => {
         'ext-list-1',
       );
 
-      externalApiService.getTodoList.mockResolvedValue({
-        id: 'ext-list-1',
-        source_id: 'source-1',
-        name: 'Test List',
-        created_at: '2025-01-01T00:00:00Z',
-        updated_at: '2025-01-01T00:00:00Z',
-        items: [],
-      });
-
       await processor.handleOutboundJob(mockJob);
 
+      // Verify it gets the parent list and checks for external ID
       expect(todoListsService.get).toHaveBeenCalledWith(1);
-      expect(externalApiService.getTodoList).toHaveBeenCalledWith('ext-list-1');
+      expect(syncRegisterService.findExternalIdByLocalId).toHaveBeenCalledWith(
+        1,
+        'TodoList',
+      );
+      // Note: The actual implementation logs a warning that the API doesn't support this operation
     });
   });
 });

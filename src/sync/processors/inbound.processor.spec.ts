@@ -5,10 +5,14 @@ import { InboundProcessor } from './inbound.processor';
 import { TodoListsService } from '../../todo_lists/todo_lists.service';
 import { TodoItemService } from '../../todo_item/todo_item.service';
 import { SyncRegisterService } from '../sync_register.service';
+import { ConflictResolutionService } from '../strategies/conflict-resolution.service';
 import { Job } from 'bull';
 import { InboundJob } from '../interfaces/job.interface';
 import { ExternalTodoList } from '../../external-api/interfaces/external-todo-list.interface';
 import { ExternalTodoItem } from '../../external-api/interfaces/external-todo-item.interface';
+import { TodoList } from '../../todo_lists/todo_list.entity';
+import { TodoItem } from '../../todo_item/todo_item.entity';
+import { SyncRegister } from '../sync_register.entity';
 
 describe('InboundProcessor', () => {
   let processor: InboundProcessor;
@@ -20,19 +24,28 @@ describe('InboundProcessor', () => {
     create: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
+    get: jest.fn(),
   };
 
   const mockTodoItemService = {
     create: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
+    get: jest.fn(),
   };
 
   const mockSyncRegisterService = {
     findLocalIdByExternalId: jest.fn(),
     findExternalIdByLocalId: jest.fn(),
+    findByLocalId: jest.fn(),
     upsert: jest.fn(),
     deleteByLocalId: jest.fn(),
+    markAsError: jest.fn(),
+  };
+
+  const mockConflictResolutionService = {
+    hasConflict: jest.fn(),
+    resolveConflict: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -50,6 +63,10 @@ describe('InboundProcessor', () => {
         {
           provide: SyncRegisterService,
           useValue: mockSyncRegisterService,
+        },
+        {
+          provide: ConflictResolutionService,
+          useValue: mockConflictResolutionService,
         },
       ],
     }).compile();
@@ -98,11 +115,27 @@ describe('InboundProcessor', () => {
       } as Job<InboundJob>;
 
       syncRegisterService.findLocalIdByExternalId.mockResolvedValue(null);
-      todoListsService.create.mockResolvedValue({
+
+      const createdList: Partial<TodoList> = {
         id: 1,
         name: 'Test List',
-      } as any);
-      todoItemService.create.mockResolvedValue({} as any);
+        created_at: new Date(),
+        updated_at: new Date(),
+        deleted_at: null,
+        todoItems: [],
+      };
+
+      todoListsService.create.mockResolvedValue(createdList as TodoList);
+
+      const createdItem: Partial<TodoItem> = {
+        id: 1,
+        title: 'Test Item',
+        description: '',
+        done: false,
+        todoListId: 1,
+      };
+
+      todoItemService.create.mockResolvedValue(createdItem as TodoItem);
 
       await processor.handleInboundJob(mockJob);
 
@@ -125,7 +158,7 @@ describe('InboundProcessor', () => {
         todoListId: 1,
       });
       expect(syncRegisterService.upsert).toHaveBeenCalledWith(
-        undefined,
+        1, // ID del item creado
         'item-1',
         'TodoItem',
       );
@@ -186,7 +219,41 @@ describe('InboundProcessor', () => {
         data: jobData,
       } as Job<InboundJob>;
 
+      // Mock para encontrar la lista local
       syncRegisterService.findLocalIdByExternalId.mockResolvedValue(1);
+
+      // Mock para obtener la lista local
+      const existingList: Partial<TodoList> = {
+        id: 1,
+        name: 'Old List',
+        created_at: new Date('2024-12-01T00:00:00Z'),
+        updated_at: new Date('2024-12-01T00:00:00Z'),
+        deleted_at: null,
+        todoItems: [],
+      };
+
+      todoListsService.get.mockResolvedValue(existingList as TodoList);
+
+      // Mock para obtener el sync register
+      const existingRegister: Partial<SyncRegister> = {
+        id: 1,
+        todoListId: 1,
+        todoItemId: null,
+        externalId: 'ext-1',
+        externalSystem: 'external-api',
+        lastSyncedAt: new Date('2024-11-01T00:00:00Z'),
+        syncStatus: 'synced',
+        checkSync: null,
+        errorMessage: null,
+        retryCount: 0,
+      };
+
+      syncRegisterService.findByLocalId.mockResolvedValue(
+        existingRegister as SyncRegister,
+      );
+
+      // Mock para indicar que no hay conflicto
+      mockConflictResolutionService.hasConflict.mockReturnValue(false);
 
       await processor.handleInboundJob(mockJob);
 

@@ -28,7 +28,7 @@ export class SyncRegister {
   todoList?: TodoList;
 
   @Column({ nullable: true })
-  todoListId: number;
+  todoListId: number | null;
 
   // Relación con TodoItem (nullable porque puede ser un TodoList)
   @ManyToOne(() => TodoItem, (todoItem) => todoItem.syncRegisters, {
@@ -38,7 +38,7 @@ export class SyncRegister {
   todoItem?: TodoItem;
 
   @Column({ nullable: true })
-  todoItemId: number;
+  todoItemId: number | null;
 
   @Column({ default: 'external-api' })
   externalSystem: string; // Permite múltiples sistemas en el futuro
@@ -47,7 +47,7 @@ export class SyncRegister {
   externalId: string;
 
   @Column({ nullable: true })
-  checkSync: string; // MD5 hash del estado de la entidad
+  checkSync: string | null; // MD5 hash del estado de la entidad
 
   @Column({ type: 'timestamp' })
   lastSyncedAt: Date;
@@ -56,7 +56,7 @@ export class SyncRegister {
   syncStatus: 'synced' | 'pending' | 'error' | 'conflict';
 
   @Column({ type: 'text', nullable: true })
-  errorMessage: string;
+  errorMessage: string | null;
 
   @Column({ default: 0 })
   retryCount: number;

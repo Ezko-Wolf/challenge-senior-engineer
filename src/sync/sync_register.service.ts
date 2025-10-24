@@ -100,6 +100,7 @@ export class SyncRegisterService {
     externalId: string,
     entityType: EntityType,
     externalSystem = 'external-api',
+    checkSync?: string,
   ): Promise<SyncRegister> {
     // Try to find existing sync register
     const existing = await this.findByLocalId(
@@ -113,6 +114,9 @@ export class SyncRegisterService {
       existing.externalId = externalId;
       existing.lastSyncedAt = new Date();
       existing.syncStatus = 'synced';
+      if (checkSync) {
+        existing.checkSync = checkSync;
+      }
       return await this.syncRegisterRepository.save(existing);
     }
 
@@ -125,6 +129,7 @@ export class SyncRegisterService {
       externalSystem,
       lastSyncedAt: new Date(),
       syncStatus: 'synced',
+      checkSync: checkSync || null,
     });
 
     return await this.syncRegisterRepository.save(syncRegister);

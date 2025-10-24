@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { SyncService } from './sync.service';
 import { ExternalApiService } from '../external-api/external-api.service';
 import { SyncRegisterService } from './sync_register.service';
+import { ChecksumService } from './strategies/checksum.service';
+import { SyncRegister } from './sync_register.entity';
 import { getQueueToken } from '@nestjs/bull';
 import { QUEUE_NAMES } from './interfaces/job.interface';
 import { Queue } from 'bull';
@@ -11,6 +13,7 @@ describe('SyncService', () => {
   let service: SyncService;
   let externalApiService: jest.Mocked<ExternalApiService>;
   let syncRegisterService: jest.Mocked<SyncRegisterService>;
+  let checksumService: jest.Mocked<ChecksumService>;
   let inboundQueue: jest.Mocked<Queue>;
   let outboundQueue: jest.Mocked<Queue>;
 
@@ -31,6 +34,11 @@ describe('SyncService', () => {
       findByExternalId: jest.fn(),
     };
 
+    const mockChecksumService = {
+      calculateForList: jest.fn(),
+      calculateForItem: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SyncService,
@@ -41,6 +49,10 @@ describe('SyncService', () => {
         {
           provide: SyncRegisterService,
           useValue: mockSyncRegisterService,
+        },
+        {
+          provide: ChecksumService,
+          useValue: mockChecksumService,
         },
         {
           provide: getQueueToken(QUEUE_NAMES.INBOUND),
@@ -56,8 +68,11 @@ describe('SyncService', () => {
     service = module.get<SyncService>(SyncService);
     externalApiService = module.get(ExternalApiService);
     syncRegisterService = module.get(SyncRegisterService);
+    checksumService = module.get(ChecksumService);
     inboundQueue = module.get(getQueueToken(QUEUE_NAMES.INBOUND));
     outboundQueue = module.get(getQueueToken(QUEUE_NAMES.OUTBOUND));
+
+    jest.clearAllMocks();
   });
 
   it('should be defined', () => {
@@ -95,7 +110,7 @@ describe('SyncService', () => {
       );
     });
 
-    it('should enqueue UPDATE job if external list changed', async () => {
+    it('should enqueue UPDATE job if external list changed (checksum mismatch)', async () => {
       const pastDate = new Date('2023-01-01');
       const recentDate = new Date();
 
@@ -110,20 +125,27 @@ describe('SyncService', () => {
         },
       ];
 
-      const mockRegister = {
+      const mockRegister: Partial<SyncRegister> = {
         id: 1,
         todoListId: 1,
+        todoItemId: null,
         externalId: 'ext-1',
         externalSystem: 'external-api',
         lastSyncedAt: pastDate,
-        syncStatus: 'synced' as const,
+        syncStatus: 'synced',
+        checkSync: 'old-checksum-123',
+        errorMessage: null,
+        retryCount: 0,
       };
 
       externalApiService.getAllTodoLists.mockResolvedValue(mockExternalLists);
 
       syncRegisterService.findByExternalId.mockResolvedValue(
-        mockRegister as any,
+        mockRegister as SyncRegister,
       );
+
+      // Mock checksum service to return a different checksum (indicating change)
+      checksumService.calculateForList.mockReturnValue('new-checksum-456');
 
       await service.pullFromExternal();
 
@@ -137,8 +159,9 @@ describe('SyncService', () => {
       );
     });
 
-    it('should skip unchanged lists', async () => {
+    it('should skip unchanged lists (checksum match)', async () => {
       const pastDate = new Date('2023-01-01');
+      const sameChecksum = 'checksum-123';
 
       const mockExternalLists = [
         {
@@ -151,20 +174,27 @@ describe('SyncService', () => {
         },
       ];
 
-      const mockRegister = {
+      const mockRegister: Partial<SyncRegister> = {
         id: 1,
         todoListId: 1,
+        todoItemId: null,
         externalId: 'ext-1',
         externalSystem: 'external-api',
-        lastSyncedAt: new Date(), // More recent than updated_at
-        syncStatus: 'synced' as const,
+        lastSyncedAt: new Date(),
+        syncStatus: 'synced',
+        checkSync: sameChecksum,
+        errorMessage: null,
+        retryCount: 0,
       };
 
       externalApiService.getAllTodoLists.mockResolvedValue(mockExternalLists);
 
       syncRegisterService.findByExternalId.mockResolvedValue(
-        mockRegister as any,
+        mockRegister as SyncRegister,
       );
+
+      // Mock checksum service to return the same checksum (indicating no change)
+      checksumService.calculateForList.mockReturnValue(sameChecksum);
 
       await service.pullFromExternal();
 
@@ -190,6 +220,7 @@ describe('SyncService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
+        version: 1,
         todoItems: [],
       };
 
@@ -226,6 +257,7 @@ describe('SyncService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
+        version: 1,
         todoItems: [],
       };
 
