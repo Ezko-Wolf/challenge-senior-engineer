@@ -1558,18 +1558,50 @@ async function bootstrap() {
 1. ✅ Crear implementationPlan.md (este archivo)
 2. ✅ Crear NOTES.md con decisiones de diseño
 3. ✅ Implementar Fase 1: Infraestructura
+   - ✅ Actualizar docker-compose-v2.yml con Redis y Prism
+   - ✅ Instalar dependencias (@nestjs/bull, bull, @nestjs/schedule, axios-retry, etc.)
+   - ✅ Agregar scripts de Docker a package.json
+   - ✅ Crear entidad SyncRegister con relaciones TypeORM
 4. ✅ Implementar Fase 2: External API Module
+   - ✅ Crear estructura del módulo (external-api/)
+   - ✅ Definir interfaces basadas en OpenAPI spec
+   - ✅ Implementar ExternalApiService con retry logic
+   - ✅ Tests unitarios (5 tests pasando)
+   - ✅ Configuración con ConfigModule
 5. ✅ Implementar Fase 3: Sistema de Colas (Bull)
+   - ✅ Configurar Bull en AppModule
+   - ✅ Definir estructura de Jobs (InboundJob, OutboundJob)
+   - ✅ Configurar retry con backoff exponencial
+   - ✅ Implementar job deduplication con jobId
 6. ✅ Implementar Fase 4: Workers y Processors
    - ✅ Crear worker.ts (entry point sin HTTP)
-   - ✅ Implementar InboundProcessor
-   - ✅ Implementar OutboundProcessor
+   - ✅ Implementar InboundProcessor (7 tests pasando)
+   - ✅ Implementar OutboundProcessor (5 tests pasando)
    - ✅ Tests unitarios para ambos processors
    - ✅ Fix linting errors en worker.ts (SIGTERM/SIGINT handlers)
-7. ⏳ Implementar Fase 5: Servicio de Sincronización
-8. ⏳ Implementar Fase 6: Conflict Resolution
-9. ⏳ Implementar Fase 7: Checksum Service
-10. ⏳ Implementar Fase 8: Configuración y Variables de Entorno
+   - ✅ Docker configuration para workers dedicados
+7. ✅ Implementar Fase 5: Servicio de Sincronización
+   - ✅ Implementar SyncService con polling strategy (@Cron)
+   - ✅ Método pullFromExternal() cada minuto
+   - ✅ Método pushToExternal() para encolar cambios locales
+   - ✅ Integración con ChecksumService para detectar cambios
+   - ✅ Tests unitarios (7 tests pasando)
+8. ✅ Implementar Fase 6: Conflict Resolution
+   - ✅ ConflictResolutionService implementado
+   - ✅ Estrategia Last-Write-Wins (LWW) basado en updated_at
+   - ✅ Optimistic locking con @VersionColumn() en entidades
+   - ✅ Tests unitarios (10 tests pasando)
+9. ✅ Implementar Fase 7: Checksum Service
+   - ✅ ChecksumService implementado con MD5
+   - ✅ Extracción de campos relevantes (excluye IDs, timestamps)
+   - ✅ Soporte para TodoList, TodoItem, ExternalTodoList, ExternalTodoItem
+   - ✅ Tests unitarios (11 tests pasando)
+   - ✅ Integración en SyncService y Processors
+10. ✅ Implementar Fase 8: Configuración y Variables de Entorno
+   - ✅ Archivo .env actualizado con todas las variables
+   - ✅ Creado .env.example como template
+   - ✅ TypeOrmModule migrado a usar ConfigService (consistencia con BullModule)
+   - ✅ Todas las configuraciones centralizadas en ConfigModule.forRoot()
 11. ⏳ Implementar Fase 9: Testing
 12. ⏳ Implementar Fase 10: Logging y Observabilidad
 13. ⏳ Implementar Fase 11: Documentación

@@ -115,7 +115,7 @@ services:
     ports:
       - '5432:5432'
     volumes:
-      - postgres_data_dev:/var/lib/postgresql/data
+      - postgres_data_dev:/var/lib/postgresql
     networks:
       - nestjs-network
     healthcheck:

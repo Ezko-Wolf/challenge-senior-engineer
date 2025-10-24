@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { createHash } from 'crypto';
+import * as crypto from 'crypto';
 import { TodoList } from '../../todo_lists/todo_list.entity';
 import { TodoItem } from '../../todo_item/todo_item.entity';
 import { ExternalTodoList } from '../../external-api/interfaces/external-todo-list.interface';
@@ -108,6 +108,6 @@ export class ChecksumService {
 
     // Serialize to JSON and calculate MD5
     const serialized = JSON.stringify(sortedData);
-    return createHash('md5').update(serialized).digest('hex');
+    return crypto.createHash('md5').update(serialized).digest('hex');
   }
 }
