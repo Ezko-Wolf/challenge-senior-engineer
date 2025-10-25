@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/unbound-method */
-
 import { Test, TestingModule } from '@nestjs/testing';
 import { InboundSyncProcessor } from '../processors/inbound_sync.processor';
 import { TodoListService } from '../../todo_list/services/todo_list.service';
@@ -147,29 +145,35 @@ describe('InboundSyncProcessor', () => {
 
       todoItemService.create.mockResolvedValue(createdItem as TodoItem);
 
+      const findLocalIdSpy = jest.spyOn(
+        syncMappingRepository,
+        'findLocalIdByExternalId',
+      );
+      const createListSpy = jest.spyOn(todoListsService, 'create');
+      const upsertSpy = jest.spyOn(syncMappingRepository, 'upsert');
+      const createItemSpy = jest.spyOn(todoItemService, 'create');
+
       await processor.handleInboundJob(mockJob);
 
-      expect(
-        syncMappingRepository.findLocalIdByExternalId,
-      ).toHaveBeenCalledWith('ext-1', 'TodoList');
-      expect(todoListsService.create).toHaveBeenCalledWith({
+      expect(findLocalIdSpy).toHaveBeenCalledWith('ext-1', 'TodoList');
+      expect(createListSpy).toHaveBeenCalledWith({
         name: 'Test List',
       });
-      expect(syncMappingRepository.upsert).toHaveBeenCalledWith(
+      expect(upsertSpy).toHaveBeenCalledWith(
         1,
         'ext-1',
         'TodoList',
         'external-api',
         expect.any(String), // checksum
       );
-      expect(todoItemService.create).toHaveBeenCalledWith({
+      expect(createItemSpy).toHaveBeenCalledWith({
         title: 'Test Item',
         description: 'Test Item',
         done: false,
         todoListId: 1,
       });
       // Verifica que se llamó para el item también
-      expect(syncMappingRepository.upsert).toHaveBeenNthCalledWith(
+      expect(upsertSpy).toHaveBeenNthCalledWith(
         2, // Segunda llamada (primera es para la lista)
         1, // ID del item creado
         'item-1',
@@ -202,12 +206,16 @@ describe('InboundSyncProcessor', () => {
 
       syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(1);
 
+      const findLocalIdSpy = jest.spyOn(
+        syncMappingRepository,
+        'findLocalIdByExternalId',
+      );
+      const createListSpy = jest.spyOn(todoListsService, 'create');
+
       await processor.handleInboundJob(mockJob);
 
-      expect(
-        syncMappingRepository.findLocalIdByExternalId,
-      ).toHaveBeenCalledWith('ext-1', 'TodoList');
-      expect(todoListsService.create).not.toHaveBeenCalled();
+      expect(findLocalIdSpy).toHaveBeenCalledWith('ext-1', 'TodoList');
+      expect(createListSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -269,9 +277,11 @@ describe('InboundSyncProcessor', () => {
       // Mock para indicar que no hay conflicto
       mockConflictResolutionService.hasConflict.mockReturnValue(false);
 
+      const updateListSpy = jest.spyOn(todoListsService, 'update');
+
       await processor.handleInboundJob(mockJob);
 
-      expect(todoListsService.update).toHaveBeenCalledWith(1, {
+      expect(updateListSpy).toHaveBeenCalledWith(1, {
         name: 'Updated List',
       });
     });
@@ -301,13 +311,16 @@ describe('InboundSyncProcessor', () => {
 
       syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(1);
 
+      const deleteListSpy = jest.spyOn(todoListsService, 'delete');
+      const deleteByLocalIdSpy = jest.spyOn(
+        syncMappingRepository,
+        'deleteByLocalId',
+      );
+
       await processor.handleInboundJob(mockJob);
 
-      expect(todoListsService.delete).toHaveBeenCalledWith(1);
-      expect(syncMappingRepository.deleteByLocalId).toHaveBeenCalledWith(
-        1,
-        'TodoList',
-      );
+      expect(deleteListSpy).toHaveBeenCalledWith(1);
+      expect(deleteByLocalIdSpy).toHaveBeenCalledWith(1, 'TodoList');
     });
   });
 
@@ -335,9 +348,11 @@ describe('InboundSyncProcessor', () => {
 
       syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(1);
 
+      const updateItemSpy = jest.spyOn(todoItemService, 'update');
+
       await processor.handleInboundJob(mockJob);
 
-      expect(todoItemService.update).toHaveBeenCalledWith(1, {
+      expect(updateItemSpy).toHaveBeenCalledWith(1, {
         title: 'Updated Item',
         description: 'Updated Item',
         done: true,
@@ -369,13 +384,343 @@ describe('InboundSyncProcessor', () => {
 
       syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(1);
 
+      const deleteItemSpy = jest.spyOn(todoItemService, 'delete');
+      const deleteByLocalIdSpy = jest.spyOn(
+        syncMappingRepository,
+        'deleteByLocalId',
+      );
+
       await processor.handleInboundJob(mockJob);
 
-      expect(todoItemService.delete).toHaveBeenCalledWith(1);
-      expect(syncMappingRepository.deleteByLocalId).toHaveBeenCalledWith(
-        1,
-        'TodoItem',
+      expect(deleteItemSpy).toHaveBeenCalledWith(1);
+      expect(deleteByLocalIdSpy).toHaveBeenCalledWith(1, 'TodoItem');
+    });
+  });
+
+  describe('UPDATE_LOCAL_LIST with conflict resolution', () => {
+    it('should resolve conflict using use_external strategy', async () => {
+      const externalList: ExternalTodoList = {
+        id: 'ext-1',
+        source_id: 'source-1',
+        name: 'External Updated Name',
+        created_at: '2025-01-01T00:00:00Z',
+        updated_at: '2025-01-02T12:00:00Z', // Newer
+        items: [],
+      };
+
+      const jobData: InboundJob = {
+        type: 'UPDATE_LOCAL_LIST',
+        externalData: externalList,
+        externalId: 'ext-1',
+        timestamp: new Date(),
+      };
+
+      const mockJob = {
+        data: jobData,
+      } as Job<InboundJob>;
+
+      syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(1);
+
+      const existingList: Partial<TodoList> = {
+        id: 1,
+        name: 'Local Updated Name',
+        created_at: new Date('2024-12-01T00:00:00Z'),
+        updated_at: new Date('2025-01-02T10:00:00Z'), // Older
+        deleted_at: null,
+        todoItems: [],
+      };
+
+      todoListsService.get.mockResolvedValue(existingList as TodoList);
+
+      const existingRegister: Partial<SyncMapping> = {
+        id: 1,
+        todoListId: 1,
+        todoItemId: null,
+        externalId: 'ext-1',
+        externalSystem: 'external-api',
+        lastSyncedAt: new Date('2025-01-01T00:00:00Z'),
+        syncStatus: 'synced',
+        checkSync: 'old-checksum',
+        errorMessage: null,
+        retryCount: 0,
+      };
+
+      syncMappingRepository.findByLocalId.mockResolvedValue(
+        existingRegister as SyncMapping,
       );
+
+      // Has conflict (both modified after last sync)
+      mockConflictResolutionService.hasConflict.mockReturnValue(true);
+      // Resolve to use external (external is newer)
+      mockConflictResolutionService.resolveConflict.mockReturnValue(
+        'use_external',
+      );
+
+      const hasConflictSpy = jest.spyOn(
+        mockConflictResolutionService,
+        'hasConflict',
+      );
+      const resolveConflictSpy = jest.spyOn(
+        mockConflictResolutionService,
+        'resolveConflict',
+      );
+      const updateListSpy = jest.spyOn(todoListsService, 'update');
+
+      await processor.handleInboundJob(mockJob);
+
+      expect(hasConflictSpy).toHaveBeenCalled();
+      expect(resolveConflictSpy).toHaveBeenCalled();
+      expect(updateListSpy).toHaveBeenCalledWith(1, {
+        name: 'External Updated Name',
+      });
+    });
+
+    it('should resolve conflict using keep_local strategy', async () => {
+      const externalList: ExternalTodoList = {
+        id: 'ext-1',
+        source_id: 'source-1',
+        name: 'External Updated Name',
+        created_at: '2025-01-01T00:00:00Z',
+        updated_at: '2025-01-02T10:00:00Z', // Older
+        items: [],
+      };
+
+      const jobData: InboundJob = {
+        type: 'UPDATE_LOCAL_LIST',
+        externalData: externalList,
+        externalId: 'ext-1',
+        timestamp: new Date(),
+      };
+
+      const mockJob = {
+        data: jobData,
+      } as Job<InboundJob>;
+
+      syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(1);
+
+      const existingList: Partial<TodoList> = {
+        id: 1,
+        name: 'Local Updated Name',
+        created_at: new Date('2024-12-01T00:00:00Z'),
+        updated_at: new Date('2025-01-02T12:00:00Z'), // Newer
+        deleted_at: null,
+        todoItems: [],
+      };
+
+      todoListsService.get.mockResolvedValue(existingList as TodoList);
+
+      const existingRegister: Partial<SyncMapping> = {
+        id: 1,
+        todoListId: 1,
+        externalId: 'ext-1',
+        externalSystem: 'external-api',
+        lastSyncedAt: new Date('2025-01-01T00:00:00Z'),
+        syncStatus: 'synced',
+        checkSync: 'old-checksum',
+      };
+
+      syncMappingRepository.findByLocalId.mockResolvedValue(
+        existingRegister as SyncMapping,
+      );
+
+      // Has conflict
+      mockConflictResolutionService.hasConflict.mockReturnValue(true);
+      // Resolve to keep local (local is newer)
+      mockConflictResolutionService.resolveConflict.mockReturnValue(
+        'keep_local',
+      );
+
+      const hasConflictSpy = jest.spyOn(
+        mockConflictResolutionService,
+        'hasConflict',
+      );
+      const resolveConflictSpy = jest.spyOn(
+        mockConflictResolutionService,
+        'resolveConflict',
+      );
+      const updateListSpy = jest.spyOn(todoListsService, 'update');
+      const upsertSpy = jest.spyOn(syncMappingRepository, 'upsert');
+
+      await processor.handleInboundJob(mockJob);
+
+      expect(hasConflictSpy).toHaveBeenCalled();
+      expect(resolveConflictSpy).toHaveBeenCalled();
+      // Should NOT update local list
+      expect(updateListSpy).not.toHaveBeenCalled();
+      // Should update sync register to mark as synced
+      expect(upsertSpy).toHaveBeenCalledWith(
+        1,
+        'ext-1',
+        'TodoList',
+        'external-api',
+        expect.any(String),
+      );
+    });
+
+    it('should mark as error when conflict requires manual_review', async () => {
+      const externalList: ExternalTodoList = {
+        id: 'ext-1',
+        source_id: 'source-1',
+        name: 'External Name',
+        created_at: '2025-01-01T00:00:00Z',
+        updated_at: 'invalid-date', // Invalid date causes manual review
+        items: [],
+      };
+
+      const jobData: InboundJob = {
+        type: 'UPDATE_LOCAL_LIST',
+        externalData: externalList,
+        externalId: 'ext-1',
+        timestamp: new Date(),
+      };
+
+      const mockJob = {
+        data: jobData,
+      } as Job<InboundJob>;
+
+      syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(1);
+
+      const existingList: Partial<TodoList> = {
+        id: 1,
+        name: 'Local Name',
+        created_at: new Date('2024-12-01T00:00:00Z'),
+        updated_at: new Date('2025-01-02T12:00:00Z'),
+        deleted_at: null,
+        todoItems: [],
+      };
+
+      todoListsService.get.mockResolvedValue(existingList as TodoList);
+
+      const existingRegister: Partial<SyncMapping> = {
+        id: 1,
+        todoListId: 1,
+        externalId: 'ext-1',
+        externalSystem: 'external-api',
+        lastSyncedAt: new Date('2025-01-01T00:00:00Z'),
+        syncStatus: 'synced',
+      };
+
+      syncMappingRepository.findByLocalId.mockResolvedValue(
+        existingRegister as SyncMapping,
+      );
+
+      mockConflictResolutionService.hasConflict.mockReturnValue(true);
+      mockConflictResolutionService.resolveConflict.mockReturnValue(
+        'manual_review',
+      );
+
+      const resolveConflictSpy = jest.spyOn(
+        mockConflictResolutionService,
+        'resolveConflict',
+      );
+      const updateListSpy = jest.spyOn(todoListsService, 'update');
+      const markAsErrorSpy = jest.spyOn(syncMappingRepository, 'markAsError');
+
+      await processor.handleInboundJob(mockJob);
+
+      expect(resolveConflictSpy).toHaveBeenCalled();
+      expect(updateListSpy).not.toHaveBeenCalled();
+      expect(markAsErrorSpy).toHaveBeenCalledWith(
+        1,
+        'TodoList',
+        'Conflict requires manual review',
+      );
+    });
+
+    it('should create list if local list not found during update', async () => {
+      const externalList: ExternalTodoList = {
+        id: 'ext-1',
+        source_id: 'source-1',
+        name: 'List Name',
+        created_at: '2025-01-01T00:00:00Z',
+        updated_at: '2025-01-01T00:00:00Z',
+        items: [],
+      };
+
+      const jobData: InboundJob = {
+        type: 'UPDATE_LOCAL_LIST',
+        externalData: externalList,
+        externalId: 'ext-1',
+        timestamp: new Date(),
+      };
+
+      const mockJob = {
+        data: jobData,
+      } as Job<InboundJob>;
+
+      // First call returns localId, then get() returns null
+      syncMappingRepository.findLocalIdByExternalId
+        .mockResolvedValueOnce(1) // For UPDATE_LOCAL_LIST
+        .mockResolvedValueOnce(null); // For CREATE_LOCAL_LIST fallback
+
+      todoListsService.get.mockResolvedValue(null); // List not found
+
+      const createdList: Partial<TodoList> = {
+        id: 2,
+        name: 'List Name',
+        created_at: new Date(),
+        updated_at: new Date(),
+        deleted_at: null,
+        todoItems: [],
+      };
+
+      todoListsService.create.mockResolvedValue(createdList as TodoList);
+
+      const getListSpy = jest.spyOn(todoListsService, 'get');
+      const createListSpy = jest.spyOn(todoListsService, 'create');
+
+      await processor.handleInboundJob(mockJob);
+
+      expect(getListSpy).toHaveBeenCalledWith(1);
+      // Should fall back to creating the list
+      expect(createListSpy).toHaveBeenCalledWith({
+        name: 'List Name',
+      });
+    });
+
+    it('should create list if localId not found during update', async () => {
+      const externalList: ExternalTodoList = {
+        id: 'ext-1',
+        source_id: 'source-1',
+        name: 'List Name',
+        created_at: '2025-01-01T00:00:00Z',
+        updated_at: '2025-01-01T00:00:00Z',
+        items: [],
+      };
+
+      const jobData: InboundJob = {
+        type: 'UPDATE_LOCAL_LIST',
+        externalData: externalList,
+        externalId: 'ext-1',
+        timestamp: new Date(),
+      };
+
+      const mockJob = {
+        data: jobData,
+      } as Job<InboundJob>;
+
+      // No local mapping found
+      syncMappingRepository.findLocalIdByExternalId.mockResolvedValue(null);
+
+      const createdList: Partial<TodoList> = {
+        id: 2,
+        name: 'List Name',
+        created_at: new Date(),
+        updated_at: new Date(),
+        deleted_at: null,
+        todoItems: [],
+      };
+
+      todoListsService.create.mockResolvedValue(createdList as TodoList);
+
+      const createListSpy = jest.spyOn(todoListsService, 'create');
+
+      await processor.handleInboundJob(mockJob);
+
+      // Should fall back to creating the list
+      expect(createListSpy).toHaveBeenCalledWith({
+        name: 'List Name',
+      });
     });
   });
 });

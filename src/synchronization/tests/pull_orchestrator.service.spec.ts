@@ -95,12 +95,16 @@ describe('PullOrchestratorService', () => {
       externalApiService.getAllTodoLists.mockResolvedValue(mockExternalLists);
       syncMappingRepository.findByExternalId.mockResolvedValue(null);
 
+      const getAllTodoListsSpy = jest.spyOn(
+        externalApiService,
+        'getAllTodoLists',
+      );
+      const addSpy = jest.spyOn(inboundQueue, 'add');
+
       await service.pullFromExternal();
 
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(externalApiService.getAllTodoLists).toHaveBeenCalled();
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(inboundQueue.add).toHaveBeenCalledWith(
+      expect(getAllTodoListsSpy).toHaveBeenCalled();
+      expect(addSpy).toHaveBeenCalledWith(
         'CREATE_LOCAL_LIST',
         expect.objectContaining({
           type: 'CREATE_LOCAL_LIST',
@@ -144,13 +148,13 @@ describe('PullOrchestratorService', () => {
         mockRegister as SyncMapping,
       );
 
-      // Mock checksum service to return a different checksum (indicating change)
       checksumService.calculateForList.mockReturnValue('new-checksum-456');
+
+      const addSpy = jest.spyOn(inboundQueue, 'add');
 
       await service.pullFromExternal();
 
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(inboundQueue.add).toHaveBeenCalledWith(
+      expect(addSpy).toHaveBeenCalledWith(
         'UPDATE_LOCAL_LIST',
         expect.objectContaining({
           type: 'UPDATE_LOCAL_LIST',
@@ -193,13 +197,13 @@ describe('PullOrchestratorService', () => {
         mockRegister as SyncMapping,
       );
 
-      // Mock checksum service to return the same checksum (indicating no change)
       checksumService.calculateForList.mockReturnValue(sameChecksum);
+
+      const addSpy = jest.spyOn(inboundQueue, 'add');
 
       await service.pullFromExternal();
 
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(inboundQueue.add).not.toHaveBeenCalled();
+      expect(addSpy).not.toHaveBeenCalled();
     });
 
     it('should handle errors gracefully', async () => {
@@ -224,10 +228,11 @@ describe('PullOrchestratorService', () => {
         todoItems: [],
       };
 
+      const addSpy = jest.spyOn(outboundQueue, 'add');
+
       await service.pushToExternal('PUSH_NEW_LIST', 'TodoList', mockTodoList);
 
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(outboundQueue.add).toHaveBeenCalledWith(
+      expect(addSpy).toHaveBeenCalledWith(
         'PUSH_NEW_LIST',
         {
           type: 'PUSH_NEW_LIST',
@@ -261,14 +266,15 @@ describe('PullOrchestratorService', () => {
         todoItems: [],
       };
 
+      const addSpy = jest.spyOn(outboundQueue, 'add');
+
       await service.pushToExternal(
         'PUSH_UPDATE_LIST',
         'TodoList',
         mockTodoList,
       );
 
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(outboundQueue.add).toHaveBeenCalledWith(
+      expect(addSpy).toHaveBeenCalledWith(
         'PUSH_UPDATE_LIST',
         expect.anything(),
         expect.objectContaining({
