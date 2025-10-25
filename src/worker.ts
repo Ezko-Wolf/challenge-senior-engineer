@@ -1,12 +1,12 @@
 import { NestFactory } from '@nestjs/core';
-import { WorkerAppModule } from './worker-app.module';
+import { WorkerAppModule } from './worker_app.module';
 import { Logger } from '@nestjs/common';
 
 async function bootstrap() {
   const logger = new Logger('Worker');
 
-  // Crear contexto de aplicación sin HTTP server
-  // Usa WorkerAppModule que incluye SyncSchedulerModule para cron jobs
+  // Create application context without HTTP server
+  // Uses WorkerAppModule which includes PullSchedulerModule for cron jobs
   const app = await NestFactory.createApplicationContext(WorkerAppModule);
 
   const workerName = process.env.WORKER_NAME || 'worker';
@@ -20,7 +20,7 @@ async function bootstrap() {
   logger.log('🎯 Escuchando colas: INBOUND, OUTBOUND');
   logger.log('✅ Worker listo para procesar trabajos');
 
-  // Mantener el proceso vivo y manejar señales de cierre
+  // Keep process alive and handle shutdown signals
   process.on('SIGTERM', () => {
     void (async () => {
       logger.warn(`⚠️  SIGTERM recibido en ${workerName}, cerrando...`);

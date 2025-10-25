@@ -1,19 +1,32 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { TodoItemController } from '../todo_item.controller';
-import { TodoItemService } from '../todo_item.service';
+import { TodoItemController } from '../controllers/todo_item.controller';
+import { TodoItemService } from '../services/todo_item.service';
 import { INestApplication } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { TodoItem } from '../todo_item.entity';
-import { mockTodoLists } from './mocked_data';
-import { TodoListsService } from '../../todo_lists/todo_lists.service';
-import { getQueueToken } from '@nestjs/bull';
+import { TodoItem } from '../entities/todo_item.entity';
+import { mockTodoLists, item1_list1 } from './mocked_data';
+import { TodoListService } from '../../todo_list/services/todo_list.service';
+import { OutboundQueueService } from '../../synchronization/queue/outbound_queue.service';
+import { Repository, UpdateResult } from 'typeorm';
 
 describe('TodoItemController', () => {
   let app: INestApplication;
   let todoItemController: TodoItemController;
-  let todoItemRepositoryMock: jest.Mocked<Record<string, jest.Mock>>;
-  let todoListsServiceMock: jest.Mocked<Record<string, jest.Mock>>;
-  let outboundQueueMock: jest.Mocked<Record<string, jest.Mock>>;
+  let todoItemRepositoryMock: jest.Mocked<
+    Pick<
+      Repository<TodoItem>,
+      'find' | 'findOneBy' | 'save' | 'softDelete' | 'create'
+    >
+  >;
+  let todoListsServiceMock: jest.Mocked<Pick<TodoListService, 'get'>>;
+  let outboundQueueServiceMock: jest.Mocked<
+    Pick<
+      OutboundQueueService,
+      | 'enqueueTodoItemCreate'
+      | 'enqueueTodoItemUpdate'
+      | 'enqueueTodoItemDelete'
+    >
+  >;
 
   beforeEach(async () => {
     todoItemRepositoryMock = {
@@ -28,8 +41,10 @@ describe('TodoItemController', () => {
       get: jest.fn(),
     };
 
-    outboundQueueMock = {
-      add: jest.fn().mockResolvedValue({}),
+    outboundQueueServiceMock = {
+      enqueueTodoItemCreate: jest.fn().mockResolvedValue(undefined),
+      enqueueTodoItemUpdate: jest.fn().mockResolvedValue(undefined),
+      enqueueTodoItemDelete: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -41,12 +56,12 @@ describe('TodoItemController', () => {
           useValue: todoItemRepositoryMock,
         },
         {
-          provide: TodoListsService,
+          provide: TodoListService,
           useValue: todoListsServiceMock,
         },
         {
-          provide: getQueueToken('sync-outbound'),
-          useValue: outboundQueueMock,
+          provide: OutboundQueueService,
+          useValue: outboundQueueServiceMock,
         },
       ],
     }).compile();
@@ -64,7 +79,7 @@ describe('TodoItemController', () => {
   describe('index', () => {
     it('should return all item for a given list', async () => {
       const list = mockTodoLists[0];
-      const items = mockTodoLists[0].todoItems;
+      const items = mockTodoLists[0].todoItems ?? [];
       todoItemRepositoryMock.find.mockResolvedValue(items);
 
       const result = await todoItemController.index(list.id);
@@ -79,7 +94,7 @@ describe('TodoItemController', () => {
   describe('show', () => {
     it('should return a single item by id', async () => {
       const list = mockTodoLists[0];
-      const item = mockTodoLists[0].todoItems![0];
+      const item: TodoItem = item1_list1;
       todoItemRepositoryMock.findOneBy.mockResolvedValue(item);
       const result = await todoItemController.show(list.id, item.id);
       expect(result).toEqual(item);
@@ -119,15 +134,18 @@ describe('TodoItemController', () => {
       expect(todoListsServiceMock.get).toHaveBeenCalledWith(list.id);
       expect(todoItemRepositoryMock.create).toHaveBeenCalledWith(createDto);
       expect(todoItemRepositoryMock.save).toHaveBeenCalledWith(mockCreatedItem);
+      expect(
+        outboundQueueServiceMock.enqueueTodoItemCreate,
+      ).toHaveBeenCalledWith(mockCreatedItem);
     });
   });
 
   describe('update', () => {
     it('should update an existing todo item', async () => {
       const list = mockTodoLists[0];
-      const existingItem = mockTodoLists[0].todoItems![0];
+      const existingItem: TodoItem = item1_list1;
       const updateDto = { description: 'Updated description' };
-      const updatedItem = { ...existingItem, ...updateDto };
+      const updatedItem: TodoItem = { ...existingItem, ...updateDto };
 
       todoItemRepositoryMock.findOneBy.mockResolvedValue(existingItem);
       todoItemRepositoryMock.save.mockResolvedValue(updatedItem);
@@ -144,16 +162,24 @@ describe('TodoItemController', () => {
         todoListId: list.id,
       });
       expect(todoItemRepositoryMock.save).toHaveBeenCalledWith(updatedItem);
+      expect(
+        outboundQueueServiceMock.enqueueTodoItemUpdate,
+      ).toHaveBeenCalledWith(updatedItem);
     });
   });
 
   describe('delete', () => {
     it('should delete a todo item', async () => {
       const list = mockTodoLists[0];
-      const item = mockTodoLists[0].todoItems![0];
+      const item: TodoItem = item1_list1;
 
       todoItemRepositoryMock.findOneBy.mockResolvedValue(item);
-      todoItemRepositoryMock.softDelete.mockResolvedValue({ affected: 1 });
+      const deleteResult: UpdateResult = {
+        affected: 1,
+        raw: {},
+        generatedMaps: [],
+      };
+      todoItemRepositoryMock.softDelete.mockResolvedValue(deleteResult);
 
       await todoItemController.delete(list.id, item.id);
 
@@ -162,14 +188,17 @@ describe('TodoItemController', () => {
         todoListId: list.id,
       });
       expect(todoItemRepositoryMock.softDelete).toHaveBeenCalledWith(item.id);
+      expect(
+        outboundQueueServiceMock.enqueueTodoItemDelete,
+      ).toHaveBeenCalledWith(item);
     });
   });
 
   describe('completeTask', () => {
     it('should mark a todo item as complete', async () => {
       const list = mockTodoLists[0];
-      const item = mockTodoLists[0].todoItems![0];
-      const completedItem = { ...item, done: true };
+      const item: TodoItem = item1_list1;
+      const completedItem: TodoItem = { ...item, done: true };
 
       todoItemRepositoryMock.findOneBy.mockResolvedValue(item);
       todoItemRepositoryMock.save.mockResolvedValue(completedItem);
@@ -182,6 +211,9 @@ describe('TodoItemController', () => {
         todoListId: list.id,
       });
       expect(todoItemRepositoryMock.save).toHaveBeenCalledWith(completedItem);
+      expect(
+        outboundQueueServiceMock.enqueueTodoItemUpdate,
+      ).toHaveBeenCalledWith(completedItem);
     });
   });
 });

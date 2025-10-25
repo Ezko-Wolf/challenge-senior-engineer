@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './src/app.module';
-import { ExternalApiService } from './src/external-api/external-api.service';
+import { ExternalApiService } from './src/external_api/services/external_api.service';
 
 async function testExternalApi() {
   const app = await NestFactory.createApplicationContext(AppModule);

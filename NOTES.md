@@ -1,5 +1,122 @@
 # NOTES - Design Decisions and Trade-offs
 
+## Project Structure (Updated - Clean Architecture)
+
+The codebase has been reorganized following **Clean Architecture principles** with a focus on:
+- **Semantic naming** (nombres que reflejan responsabilidades reales)
+- **Separation of concerns** (separación clara entre capas)
+- **Consistent snake_case convention** (convención uniforme en todo el proyecto)
+- **Modular organization** (estructura de subdirectorios por tipo de archivo)
+
+### Directory Structure
+
+```
+src/
+├── common/                           # Shared interfaces across modules
+│   └── interfaces/
+│       ├── todo_list.interface.ts
+│       └── todo_item.interface.ts
+│
+├── external_api/                     # External API integration
+│   ├── config/
+│   │   └── external_api.config.ts   # API configuration
+│   ├── services/
+│   │   └── external_api.service.ts  # HTTP client service
+│   ├── interfaces/
+│   │   ├── external_todo_list.interface.ts
+│   │   └── external_todo_item.interface.ts
+│   ├── tests/
+│   │   └── external_api.service.spec.ts
+│   └── external_api.module.ts
+│
+├── synchronization/                  # Bidirectional sync system
+│   ├── entities/
+│   │   └── sync_mapping.entity.ts   # Maps local ↔ external IDs
+│   ├── services/
+│   │   ├── sync_mapping.repository.ts      # Repository pattern for persistence
+│   │   ├── pull_orchestrator.service.ts    # Orchestrates PULL from external API
+│   │   ├── checksum.service.ts             # MD5 checksums for change detection
+│   │   └── conflict_resolution.service.ts  # Last-Write-Wins strategy
+│   ├── processors/
+│   │   ├── inbound_sync.processor.ts       # External → Local changes
+│   │   └── outbound_sync.processor.ts      # Local → External changes
+│   ├── queue/
+│   │   └── outbound_queue.service.ts       # Centralizes queue operations
+│   ├── scheduler/
+│   │   ├── pull_scheduler.service.ts       # Cron job for polling
+│   │   └── pull_scheduler.module.ts
+│   ├── interfaces/
+│   │   └── sync_job.interface.ts           # Queue job types
+│   ├── tests/
+│   │   └── *.spec.ts
+│   ├── synchronization.module.ts           # Core sync module (API + Workers)
+│   └── synchronization_processors.module.ts # Processors (Workers only)
+│
+├── todo_list/                        # Todo List feature module
+│   ├── entities/
+│   │   └── todo_list.entity.ts
+│   ├── controllers/
+│   │   └── todo_list.controller.ts
+│   ├── services/
+│   │   └── todo_list.service.ts
+│   ├── dtos/
+│   │   ├── create_todo_list.ts
+│   │   └── update_todo_list.ts
+│   ├── tests/
+│   │   └── todo_list.controller.spec.ts
+│   └── todo_list.module.ts
+│
+├── todo_item/                        # Todo Item feature module
+│   ├── entities/
+│   │   └── todo_item.entity.ts
+│   ├── controllers/
+│   │   └── todo_item.controller.ts
+│   ├── services/
+│   │   └── todo_item.service.ts
+│   ├── dtos/
+│   │   ├── create_todo_item.ts
+│   │   └── update_todo_item.ts
+│   ├── tests/
+│   │   ├── todo_item.controller.spec.ts
+│   │   └── mocked_data.ts
+│   └── todo_item.module.ts
+│
+├── app.module.ts                     # Root module (API server)
+├── worker_app.module.ts              # Root module (Workers)
+├── main.ts                           # API entry point
+└── worker.ts                         # Worker entry point
+```
+
+### Naming Conventions Applied
+
+**Semantic Renaming (reflejan responsabilidad real):**
+- `SyncService` → `PullOrchestratorService` (orchestrates pull operations)
+- `SyncRegisterService` → `SyncMappingRepository` (repository pattern)
+- `sync_register` → `sync_mapping` (maps IDs, not a register)
+- Processors: `_sync` suffix for clarity (`inbound_sync.processor.ts`)
+
+**Consistency:**
+- All files: `snake_case.ts`
+- All folders: `snake_case/`
+- All class names: `PascalCase`
+- All variables: `camelCase`
+
+### Module Organization Pattern
+
+Each feature module follows this structure:
+```
+feature_name/
+├── entities/        # TypeORM entities
+├── controllers/     # HTTP endpoints
+├── services/        # Business logic
+├── dtos/            # Data Transfer Objects
+├── interfaces/      # TypeScript interfaces (if module-specific)
+├── tests/           # Unit tests
+└── feature.module.ts
+```
+
+---
+
 ## High-Level Overview
 
 This implementation provides a **bidirectional synchronization system** between a local Todo API (NestJS) and an external Todo API (REST). The synchronization uses a **polling-based approach with dual job queues** (inbound/outbound) to handle data flow in both directions.

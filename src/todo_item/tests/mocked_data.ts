@@ -1,5 +1,5 @@
-import { TodoList } from 'src/todo_lists/todo_list.entity';
-import { TodoItem } from '../todo_item.entity';
+import { TodoList } from '../../todo_list/entities/todo_list.entity';
+import { TodoItem } from '../entities/todo_item.entity';
 
 const mockDate = new Date('2025-01-01T00:00:00.000Z');
 

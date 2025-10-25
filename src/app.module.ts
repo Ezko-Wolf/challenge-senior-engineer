@@ -1,13 +1,13 @@
 import { Module } from '@nestjs/common';
-import { TodoListsModule } from './todo_lists/todo_lists.module';
+import { TodoListModule } from './todo_list/todo_list.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { TodoList } from './todo_lists/todo_list.entity';
-import { TodoItem } from './todo_item/todo_item.entity';
-import { TodoItemModule } from './todo_item/todo_Item.module';
-import { SyncRegister } from './sync/sync_register.entity';
-import { ExternalApiModule } from './external-api/external-api.module';
-import { SyncModule } from './sync/sync.module';
-import { SyncSchedulerModule } from './sync/sync-scheduler.module';
+import { TodoList } from './todo_list/entities/todo_list.entity';
+import { TodoItem } from './todo_item/entities/todo_item.entity';
+import { TodoItemModule } from './todo_item/todo_item.module';
+import { SyncMapping } from './synchronization/entities/sync_mapping.entity';
+import { ExternalApiModule } from './external_api/external_api.module';
+import { SynchronizationModule } from './synchronization/synchronization.module';
+import { PullSchedulerModule } from './synchronization/scheduler/pull_scheduler.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { BullModule } from '@nestjs/bull';
 
@@ -18,8 +18,8 @@ import { BullModule } from '@nestjs/bull';
  * - API: HTTP endpoints + Cron polling (1 instance)
  * - Workers: Job processing only (N instances)
  *
- * Includes SyncSchedulerModule for polling external API every minute.
- * Workers use WorkerAppModule which does NOT include SyncSchedulerModule.
+ * Includes PullSchedulerModule for polling external API every minute.
+ * Workers use WorkerAppModule which does NOT include PullSchedulerModule.
  */
 @Module({
   imports: [
@@ -37,11 +37,11 @@ import { BullModule } from '@nestjs/bull';
       }),
       inject: [ConfigService],
     }),
-    TodoListsModule,
+    TodoListModule,
     TodoItemModule,
     ExternalApiModule,
-    SyncModule,
-    SyncSchedulerModule, // API polls external API every minute
+    SynchronizationModule,
+    PullSchedulerModule, // API polls external API every minute
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
@@ -51,7 +51,7 @@ import { BullModule } from '@nestjs/bull';
         username: configService.get<string>('DB_USERNAME'),
         password: configService.get<string>('DB_PASSWORD'),
         database: configService.get<string>('DB_DATABASE'),
-        entities: [TodoList, TodoItem, SyncRegister],
+        entities: [TodoList, TodoItem, SyncMapping],
         synchronize: true,
         logging: true,
       }),
