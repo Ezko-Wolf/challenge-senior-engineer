@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TodoItem } from '../entities/todo_item.entity';
@@ -27,7 +27,9 @@ export class TodoItemService {
   async create(dto: CreateTodoItemDto): Promise<TodoItem> {
     const list = await this.todoListsService.get(dto.todoListId);
     if (!list) {
-      throw new Error('TodoList not found');
+      throw new NotFoundException(
+        `TodoList with id ${dto.todoListId} not found`,
+      );
     }
 
     const todoItem = this.todoItemRepository.create(dto);
@@ -42,7 +44,7 @@ export class TodoItemService {
   ): Promise<TodoItem> {
     const item = await this.get(id, todoListId);
     if (!item) {
-      throw new Error('Item not found');
+      throw new NotFoundException(`TodoItem with id ${id} not found`);
     }
     const updated = await this.todoItemRepository.save({ ...item, ...dto });
     return updated;
@@ -51,7 +53,7 @@ export class TodoItemService {
   async delete(id: number, todoListId?: number): Promise<TodoItem> {
     const item = await this.get(id, todoListId);
     if (!item) {
-      throw new Error('Item not found');
+      throw new NotFoundException(`TodoItem with id ${id} not found`);
     }
     await this.todoItemRepository.softDelete(id);
     return item;
@@ -60,12 +62,7 @@ export class TodoItemService {
   async completeTask(id: number, todoListId?: number): Promise<TodoItem> {
     const item = await this.get(id, todoListId);
     if (!item) {
-      /* Hay que agregar un manejo de errores!
-       ** Agregar algo generico como un middleware o
-       ** el metodo que nest disponga para esto
-       ** y definir las clases necesarias
-       */
-      throw new Error('Item not found');
+      throw new NotFoundException(`TodoItem with id ${id} not found`);
     }
     item.done = true;
     const updated = await this.todoItemRepository.save(item);

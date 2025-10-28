@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TodoItemController } from '../controllers/todo_item.controller';
 import { TodoItemService } from '../services/todo_item.service';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, NotFoundException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { TodoItem } from '../entities/todo_item.entity';
 import { mockTodoLists, item1_list1 } from './mocked_data';
@@ -103,6 +103,12 @@ describe('TodoItemController', () => {
         todoListId: list.id,
       });
     });
+
+    it('should return null when item not found', async () => {
+      todoItemRepositoryMock.findOneBy.mockResolvedValue(null);
+      const result = await todoItemController.show(1, 999);
+      expect(result).toBeNull();
+    });
   });
 
   describe('create', () => {
@@ -138,6 +144,20 @@ describe('TodoItemController', () => {
         outboundQueueServiceMock.enqueueTodoItemCreate,
       ).toHaveBeenCalledWith(mockCreatedItem);
     });
+
+    it('should throw NotFoundException when todo list not found', async () => {
+      const createDto = {
+        title: 'New Item',
+        description: 'Test description',
+        todoListId: 999,
+      };
+
+      todoListsServiceMock.get.mockResolvedValue(null);
+
+      await expect(
+        todoItemController.create(createDto.todoListId, createDto),
+      ).rejects.toThrow(NotFoundException);
+    });
   });
 
   describe('update', () => {
@@ -166,6 +186,15 @@ describe('TodoItemController', () => {
         outboundQueueServiceMock.enqueueTodoItemUpdate,
       ).toHaveBeenCalledWith(updatedItem);
     });
+
+    it('should throw NotFoundException when item not found', async () => {
+      const updateDto = { description: 'Updated description' };
+      todoItemRepositoryMock.findOneBy.mockResolvedValue(null);
+
+      await expect(
+        todoItemController.update(1, 999, updateDto),
+      ).rejects.toThrow(NotFoundException);
+    });
   });
 
   describe('delete', () => {
@@ -192,6 +221,14 @@ describe('TodoItemController', () => {
         outboundQueueServiceMock.enqueueTodoItemDelete,
       ).toHaveBeenCalledWith(item);
     });
+
+    it('should throw NotFoundException when item not found', async () => {
+      todoItemRepositoryMock.findOneBy.mockResolvedValue(null);
+
+      await expect(todoItemController.delete(1, 999)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
   });
 
   describe('completeTask', () => {
@@ -214,6 +251,14 @@ describe('TodoItemController', () => {
       expect(
         outboundQueueServiceMock.enqueueTodoItemUpdate,
       ).toHaveBeenCalledWith(completedItem);
+    });
+
+    it('should throw NotFoundException when item not found', async () => {
+      todoItemRepositoryMock.findOneBy.mockResolvedValue(null);
+
+      await expect(todoItemController.completeTask(1, 999)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

@@ -536,7 +536,11 @@ describe('OutboundSyncProcessor', () => {
         attemptsMade: 2,
       } as Job<OutboundJob>;
 
+      // Reset and reconfigure mocks to avoid test interference
+      syncMappingRepository.findExternalIdByLocalId.mockReset();
       syncMappingRepository.findExternalIdByLocalId.mockResolvedValue('ext-1');
+
+      externalApiService.updateTodoList.mockReset();
       externalApiService.updateTodoList.mockRejectedValue(
         new Error('API unavailable'),
       );

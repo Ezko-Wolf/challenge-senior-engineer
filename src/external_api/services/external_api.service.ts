@@ -1,5 +1,10 @@
 import { HttpService } from '@nestjs/axios';
-import { Injectable, Logger, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  Inject,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import { ConfigType } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
 import { AxiosError } from 'axios';
@@ -48,6 +53,48 @@ export class ExternalApiService {
     });
   }
 
+  /**
+   * Extracts detailed error information from Axios errors
+   */
+  private handleApiError(
+    error: unknown,
+    operation: string,
+    context?: string,
+  ): never {
+    if (error instanceof AxiosError) {
+      const status = error.response?.status;
+      const statusText = error.response?.statusText;
+      const url = error.config?.url ?? 'unknown';
+      const method = error.config?.method?.toUpperCase() ?? 'unknown';
+
+      const contextMsg = context ? ` (${context})` : '';
+
+      // Extract error message from response or use default
+      let errorDetail = error.message;
+      if (error.response?.data && typeof error.response.data === 'object') {
+        const data = error.response.data as Record<string, unknown>;
+        if (typeof data.message === 'string') {
+          errorDetail = data.message;
+        }
+      }
+
+      this.logger.error(
+        `External API ${operation} failed${contextMsg}: ${method} ${url} - Status: ${status} ${statusText} - ${errorDetail}`,
+      );
+
+      throw new InternalServerErrorException(
+        `External API error during ${operation}: ${errorDetail}`,
+      );
+    }
+
+    // Generic error handling for non-Axios errors
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    this.logger.error(`Failed to ${operation}: ${errorMessage}`);
+    throw new InternalServerErrorException(
+      `Unexpected error during ${operation}`,
+    );
+  }
+
   // TodoList endpoints
   async getAllTodoLists(): Promise<ExternalTodoList[]> {
     try {
@@ -58,10 +105,7 @@ export class ExternalApiService {
       this.logger.log(`Fetched ${data.length} lists from external API`);
       return data;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to fetch todo lists: ${errorMessage}`);
-      throw error;
+      this.handleApiError(error, 'fetch all lists');
     }
   }
 
@@ -72,10 +116,7 @@ export class ExternalApiService {
       );
       return data;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to fetch list ${id}: ${errorMessage}`);
-      throw error;
+      this.handleApiError(error, 'fetch list', `list ID: ${id}`);
     }
   }
 
@@ -88,10 +129,7 @@ export class ExternalApiService {
       this.logger.log(`Created list ${data.id} in external API`);
       return data;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to create list: ${errorMessage}`);
-      throw error;
+      this.handleApiError(error, 'create list', `name: ${dto.name}`);
     }
   }
 
@@ -106,10 +144,7 @@ export class ExternalApiService {
       this.logger.log(`Updated list ${id} in external API`);
       return data;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to update list ${id}: ${errorMessage}`);
-      throw error;
+      this.handleApiError(error, 'update list', `list ID: ${id}`);
     }
   }
 
@@ -118,10 +153,7 @@ export class ExternalApiService {
       await firstValueFrom(this.httpService.delete(`${this.baseUrl}/${id}`));
       this.logger.log(`Deleted list ${id} from external API`);
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to delete list ${id}: ${errorMessage}`);
-      throw error;
+      this.handleApiError(error, 'delete list', `list ID: ${id}`);
     }
   }
 
@@ -141,10 +173,11 @@ export class ExternalApiService {
       this.logger.log(`Updated item ${itemId} in list ${listId}`);
       return data;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to update item ${itemId}: ${errorMessage}`);
-      throw error;
+      this.handleApiError(
+        error,
+        'update item',
+        `list ID: ${listId}, item ID: ${itemId}`,
+      );
     }
   }
 
@@ -157,10 +190,11 @@ export class ExternalApiService {
       );
       this.logger.log(`Deleted item ${itemId} from list ${listId}`);
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to delete item ${itemId}: ${errorMessage}`);
-      throw error;
+      this.handleApiError(
+        error,
+        'delete item',
+        `list ID: ${listId}, item ID: ${itemId}`,
+      );
     }
   }
 }

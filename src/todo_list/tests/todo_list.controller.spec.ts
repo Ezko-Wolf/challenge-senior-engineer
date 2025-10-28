@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TodoListController } from '../controllers/todo_list.controller';
 import { TodoListService } from '../services/todo_list.service';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, NotFoundException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { TodoList } from '../entities/todo_list.entity';
 import { OutboundQueueService } from '../../synchronization/queue/outbound_queue.service';
@@ -110,6 +110,12 @@ describe('TodoListController', () => {
       const result = await todoListsController.show({ todoListId: 1 });
       expect(result).toEqual(mockTodoList);
     });
+
+    it('should return null when todo list not found', async () => {
+      todoListRepositoryMock.findOneBy.mockResolvedValue(null);
+      const result = await todoListsController.show({ todoListId: 999 });
+      expect(result).toBeNull();
+    });
   });
 
   describe('create', () => {
@@ -130,6 +136,18 @@ describe('TodoListController', () => {
       const result = await todoListsController.create(createDto);
 
       expect(result).toEqual(mockCreatedTodoList);
+    });
+
+    it('should propagate errors from service', async () => {
+      const createDto = { name: 'New List' };
+      todoListRepositoryMock.create.mockReturnValue({});
+      todoListRepositoryMock.save.mockRejectedValue(
+        new Error('Database error'),
+      );
+
+      await expect(todoListsController.create(createDto)).rejects.toThrow(
+        'Database error',
+      );
     });
   });
 
@@ -192,6 +210,15 @@ describe('TodoListController', () => {
         mockTodoList,
       );
       expect(todoListRepositoryMock.softRemove).toHaveBeenCalledTimes(1);
+    });
+
+    it('should throw NotFoundException when todo list not found', async () => {
+      const todoListId = 999;
+      todoListRepositoryMock.findOne.mockResolvedValue(null);
+
+      await expect(todoListsController.delete({ todoListId })).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

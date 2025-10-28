@@ -66,12 +66,17 @@ export class OutboundSyncProcessor {
         `Successfully processed outbound job: ${job.data.type} for local ${job.data.entityType} ID: ${job.data.localId}`,
       );
     } catch (error) {
-      const errorStack = error instanceof Error ? error.stack : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
+
       this.logger.error(
-        `Failed to process outbound job: ${job.data.type} for local ${job.data.entityType} ID: ${job.data.localId}`,
+        `Failed to process outbound job: ${job.data.type} for local ${job.data.entityType} ID: ${job.data.localId} - ${errorMessage}`,
         errorStack,
       );
-      throw error; // Re-throw to trigger Bull's retry mechanism
+
+      // Re-throw to trigger Bull's retry mechanism
+      throw error;
     }
   }
 

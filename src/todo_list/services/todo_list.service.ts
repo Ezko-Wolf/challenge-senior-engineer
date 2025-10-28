@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { CreateTodoListDto } from '../dtos/create_todo_list';
 import { UpdateTodoListDto } from '../dtos/update_todo_list';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -41,7 +41,7 @@ export class TodoListService {
     });
 
     if (!todoList) {
-      throw new Error('TodoList not found');
+      throw new NotFoundException(`TodoList with id ${id} not found`);
     }
 
     await this.todoListRepository.softRemove(todoList);

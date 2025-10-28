@@ -68,12 +68,17 @@ export class InboundSyncProcessor {
         `Successfully processed inbound job: ${job.data.type} for external ID: ${job.data.externalId}`,
       );
     } catch (error) {
-      const errorStack = error instanceof Error ? error.stack : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
+
       this.logger.error(
-        `Failed to process inbound job: ${job.data.type} for external ID: ${job.data.externalId}`,
+        `Failed to process inbound job: ${job.data.type} for external ID: ${job.data.externalId} - ${errorMessage}`,
         errorStack,
       );
-      throw error; // Re-throw to trigger Bull's retry mechanism
+
+      // Re-throw to trigger Bull's retry mechanism
+      throw error;
     }
   }
 
