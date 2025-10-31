@@ -8,7 +8,6 @@ export type InboundJobType =
   | 'CREATE_LOCAL_LIST'
   | 'UPDATE_LOCAL_LIST'
   | 'DELETE_LOCAL_LIST'
-  | 'CREATE_LOCAL_ITEM'
   | 'UPDATE_LOCAL_ITEM'
   | 'DELETE_LOCAL_ITEM';
 

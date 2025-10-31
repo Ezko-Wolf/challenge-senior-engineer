@@ -5,7 +5,7 @@ import { BullModule } from '@nestjs/bull';
 import { TodoListModule } from './todo_list/todo_list.module';
 import { TodoItemModule } from './todo_item/todo_item.module';
 import { SynchronizationModule } from './synchronization/synchronization.module';
-import { SynchronizationProcessorsModule } from './synchronization/synchronization_processors.module';
+import { ProcessorsModule } from './synchronization/processors.module';
 import { ExternalApiModule } from './external_api/external_api.module';
 
 /**
@@ -17,8 +17,8 @@ import { ExternalApiModule } from './external_api/external_api.module';
  *
  * Key differences:
  * - API has PullSchedulerModule (1 instance polls every minute)
- * - API does NOT have SynchronizationProcessorsModule (doesn't process jobs)
- * - Workers have SynchronizationProcessorsModule (process jobs from queues)
+ * - API does NOT have ProcessorsModule (doesn't process jobs)
+ * - Workers have ProcessorsModule (process jobs from queues)
  * - Workers do NOT have PullSchedulerModule (only process jobs, don't poll)
  *
  * This separation ensures:
@@ -29,12 +29,10 @@ import { ExternalApiModule } from './external_api/external_api.module';
  */
 @Module({
   imports: [
-    // Configuration
     ConfigModule.forRoot({
       isGlobal: true,
     }),
 
-    // Database
     TypeOrmModule.forRoot({
       type: 'postgres',
       host: process.env.DB_HOST || 'localhost',
@@ -42,12 +40,11 @@ import { ExternalApiModule } from './external_api/external_api.module';
       username: process.env.DB_USERNAME || 'postgres',
       password: process.env.DB_PASSWORD || 'postgres',
       database: process.env.DB_DATABASE || 'nestjs_db',
-      entities: [__dirname + '/**/*.entity{.ts,.js}'],
-      synchronize: true, // OK for development/evaluation project
+      entities: [__dirname + '/**/*.entity{.ts}'],
+      synchronize: true,
       logging: process.env.LOG_LEVEL === 'debug',
     }),
 
-    // Redis/Bull for job queues
     BullModule.forRoot({
       redis: {
         host: process.env.REDIS_HOST || 'localhost',
@@ -55,16 +52,11 @@ import { ExternalApiModule } from './external_api/external_api.module';
       },
     }),
 
-    // Business logic modules
     TodoListModule,
     TodoItemModule,
     ExternalApiModule,
     SynchronizationModule,
-
-    // IMPORTANT: Import SynchronizationProcessorsModule to enable job processing
-    SynchronizationProcessorsModule,
-
-    // NO PullSchedulerModule - workers only process jobs, don't poll
+    ProcessorsModule,
   ],
 })
 export class WorkerAppModule {}

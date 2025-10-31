@@ -4,11 +4,12 @@ import { Job } from 'bull';
 import { InboundJob, QUEUE_NAMES } from '../interfaces/sync_job.interface';
 import { TodoListService } from '../../todo_list/services/todo_list.service';
 import { TodoItemService } from '../../todo_item/services/todo_item.service';
-import { SyncMappingRepository } from '../services/sync_mapping.repository';
+import { SyncMappingService } from '../services/sync_mapping.service';
 import { ConflictResolutionService } from '../services/conflict_resolution.service';
 import { ChecksumService } from '../services/checksum.service';
 import { ExternalTodoList } from '../../external_api/interfaces/external_todo_list.interface';
 import { ExternalTodoItem } from '../../external_api/interfaces/external_todo_item.interface';
+import { DataSource } from 'typeorm';
 
 @Processor(QUEUE_NAMES.INBOUND)
 export class InboundSyncProcessor {
@@ -17,22 +18,17 @@ export class InboundSyncProcessor {
   constructor(
     private readonly todoListsService: TodoListService,
     private readonly todoItemService: TodoItemService,
-    private readonly syncMappingRepository: SyncMappingRepository,
+    private readonly syncMappingService: SyncMappingService,
     private readonly conflictResolutionService: ConflictResolutionService,
     private readonly checksumService: ChecksumService,
+    private readonly dataSource: DataSource,
   ) {
     this.logger.log(
       `✅ InboundSyncProcessor initialized and listening to queue: ${QUEUE_NAMES.INBOUND}`,
     );
   }
 
-  // Handle all inbound job types
-  @Process('CREATE_LOCAL_LIST')
-  @Process('UPDATE_LOCAL_LIST')
-  @Process('DELETE_LOCAL_LIST')
-  @Process('CREATE_LOCAL_ITEM')
-  @Process('UPDATE_LOCAL_ITEM')
-  @Process('DELETE_LOCAL_ITEM')
+  @Process()
   async handleInboundJob(job: Job<InboundJob>): Promise<void> {
     this.logger.log(
       `Processing inbound job: ${job.data.type} for external ID: ${job.data.externalId}`,
@@ -48,9 +44,6 @@ export class InboundSyncProcessor {
           break;
         case 'DELETE_LOCAL_LIST':
           await this.deleteLocalList(job.data);
-          break;
-        case 'CREATE_LOCAL_ITEM':
-          await this.createLocalItem(job.data);
           break;
         case 'UPDATE_LOCAL_ITEM':
           await this.updateLocalItem(job.data);
@@ -84,103 +77,94 @@ export class InboundSyncProcessor {
 
   private async createLocalList(jobData: InboundJob): Promise<void> {
     const externalList = jobData.externalData as ExternalTodoList;
-
-    // Check if list already exists by external_id using SyncMapping
     const existingLocalId =
-      await this.syncMappingRepository.findLocalIdByExternalId(
+      await this.syncMappingService.findLocalIdByExternalId(
         externalList.id,
         'TodoList',
       );
 
     if (existingLocalId) {
-      this.logger.warn(
-        `List with external_id ${externalList.id} already exists locally with id ${existingLocalId}`,
-      );
       return;
     }
 
-    // Create the list
-    const newList = await this.todoListsService.create({
-      name: externalList.name,
-    });
+    await this.dataSource.transaction(async (manager) => {
+      const newList = await this.todoListsService.create(
+        { name: externalList.name },
+        manager,
+      );
 
-    // Calculate checksum for the external list
-    const checkSync = this.checksumService.calculateForList(externalList);
+      const checkSync = this.checksumService.calculateForList(externalList);
+      await this.syncMappingService.create(
+        newList.id,
+        externalList.id,
+        'TodoList',
+        'external-api',
+        checkSync,
+        manager,
+      );
 
-    // Register the mapping in SyncMapping
-    await this.syncMappingRepository.upsert(
-      newList.id,
-      externalList.id,
-      'TodoList',
-      'external-api',
-      checkSync,
-    );
+      this.logger.log(
+        `Created local list with id ${newList.id} from external id ${externalList.id}`,
+      );
 
-    this.logger.log(
-      `Created local list with id ${newList.id} from external id ${externalList.id}`,
-    );
+      if (externalList.items && externalList.items.length > 0) {
+        for (const item of externalList.items) {
+          const newItem = await this.todoItemService.create(
+            {
+              title: item.description,
+              description: item.description,
+              done: item.completed,
+              todoListId: newList.id,
+            },
+            manager,
+          );
 
-    // Create items if any
-    if (externalList.items && externalList.items.length > 0) {
-      for (const item of externalList.items) {
-        const newItem = await this.todoItemService.create({
-          title: item.description,
-          description: item.description,
-          done: item.completed,
-          todoListId: newList.id,
-        });
-
-        // Calculate checksum for the external item
-        const itemCheckSync = this.checksumService.calculateForItem(item);
-
-        // Register the item mapping in SyncMapping
-        await this.syncMappingRepository.upsert(
-          newItem.id,
-          item.id,
-          'TodoItem',
-          'external-api',
-          itemCheckSync,
+          const itemCheckSync = this.checksumService.calculateForItem(item);
+          await this.syncMappingService.create(
+            newItem.id,
+            item.id,
+            'TodoItem',
+            'external-api',
+            itemCheckSync,
+            manager,
+          );
+        }
+        this.logger.log(
+          `Created ${externalList.items.length} items for list ${newList.id}`,
         );
       }
-      this.logger.log(
-        `Created ${externalList.items.length} items for list ${newList.id}`,
-      );
-    }
+    });
   }
 
   private async updateLocalList(jobData: InboundJob): Promise<void> {
     const externalList = jobData.externalData as ExternalTodoList;
 
-    // Find local list by external_id using SyncMapping
-    const localId = await this.syncMappingRepository.findLocalIdByExternalId(
+    const localId = await this.syncMappingService.findLocalIdByExternalId(
       externalList.id,
       'TodoList',
     );
 
     if (!localId) {
       this.logger.warn(
-        `List with external_id ${externalList.id} not found locally. Creating it instead.`,
+        `List with external_id ${externalList.id} not found locally. Cannot update.`,
       );
-      await this.createLocalList(jobData);
       return;
     }
 
-    // Get local list to check for conflicts
     const localList = await this.todoListsService.get(localId);
     if (!localList) {
-      this.logger.warn(`Local list ${localId} not found, creating instead`);
-      await this.createLocalList(jobData);
+      this.logger.warn(
+        `Local list ${localId} not found in database. Cannot update.`,
+      );
       return;
     }
 
-    // Get sync register to check last sync time
-    const syncRegister = await this.syncMappingRepository.findByLocalId(
+    const syncRegister = await this.syncMappingService.findByLocalId(
       localId,
       'TodoList',
     );
 
     if (syncRegister) {
-      // Check for conflict
       const hasConflict = this.conflictResolutionService.hasConflict(
         localList.updated_at,
         new Date(externalList.updated_at),
@@ -195,62 +179,67 @@ export class InboundSyncProcessor {
         );
 
         if (resolution === 'keep_local') {
-          this.logger.log(
-            `Conflict resolved: keeping local version for list ${localId}`,
-          );
-          // Calculate checksum for the external list
-          const checkSync = this.checksumService.calculateForList(externalList);
-          // Update sync register to mark as synced
-          await this.syncMappingRepository.upsert(
-            localId,
-            externalList.id,
-            'TodoList',
-            'external-api',
-            checkSync,
-          );
+          await this.dataSource.transaction(async (manager) => {
+            this.logger.log(
+              `Conflict resolved: keeping local version for list ${localId}`,
+            );
+            const checkSync = this.checksumService.calculateForList(localList);
+            await this.syncMappingService.updateSync(
+              localId,
+              'TodoList',
+              'external-api',
+              checkSync,
+              manager,
+            );
+          });
           return;
         } else if (resolution === 'manual_review') {
-          this.logger.error(
-            `Conflict requires manual review for list ${localId}`,
+          const msg = `Conflict requires manual review for list ${localId}`;
+          this.logger.error(msg);
+          await this.syncMappingService.markAsConflict(
+            localId,
+            'TodoList',
+            msg,
           );
-          await this.syncMappingRepository.markAsError(
+
+          await this.syncMappingService.markAsError(
             localId,
             'TodoList',
             'Conflict requires manual review',
           );
           return;
         }
-        // If 'use_external', continue with update below
       }
     }
 
-    // Update the list
-    await this.todoListsService.update(localId, {
-      name: externalList.name,
+    await this.dataSource.transaction(async (manager) => {
+      await this.todoListsService.update(
+        localId,
+        { name: externalList.name },
+        manager,
+      );
+
+      const checkSync = this.checksumService.calculateForList(externalList);
+
+      await this.syncMappingService.updateSync(
+        localId,
+        'TodoList',
+        'external-api',
+        checkSync,
+        manager,
+      );
+
+      this.logger.log(
+        `Updated local list ${localId} from external id ${externalList.id}`,
+      );
     });
-
-    // Calculate checksum for the external list
-    const checkSync = this.checksumService.calculateForList(externalList);
-
-    // Update sync register
-    await this.syncMappingRepository.upsert(
-      localId,
-      externalList.id,
-      'TodoList',
-      'external-api',
-      checkSync,
-    );
-
-    this.logger.log(
-      `Updated local list ${localId} from external id ${externalList.id}`,
-    );
   }
 
+  //This should never happen bc of the delete limitation mentioned in NOTES.md
   private async deleteLocalList(jobData: InboundJob): Promise<void> {
     const externalList = jobData.externalData as ExternalTodoList;
 
-    // Find local list by external_id using SyncMapping
-    const localId = await this.syncMappingRepository.findLocalIdByExternalId(
+    const localId = await this.syncMappingService.findLocalIdByExternalId(
       externalList.id,
       'TodoList',
     );
@@ -262,84 +251,122 @@ export class InboundSyncProcessor {
       return;
     }
 
-    await this.todoListsService.delete(localId);
+    await this.dataSource.transaction(async (manager) => {
+      await this.todoListsService.delete(localId, manager);
 
-    // Delete the sync register entry
-    await this.syncMappingRepository.deleteByLocalId(localId, 'TodoList');
-
-    this.logger.log(
-      `Deleted local list ${localId} from external id ${externalList.id}`,
-    );
-  }
-
-  private async createLocalItem(jobData: InboundJob): Promise<void> {
-    const externalItem = jobData.externalData as ExternalTodoItem;
-
-    // Check if item already exists by external_id using SyncMapping
-    const existingLocalId =
-      await this.syncMappingRepository.findLocalIdByExternalId(
-        externalItem.id,
-        'TodoItem',
+      await this.syncMappingService.deleteByLocalId(
+        localId,
+        'TodoList',
+        'external-api',
+        manager,
       );
 
-    if (existingLocalId) {
-      this.logger.warn(
-        `Item with external_id ${externalItem.id} already exists locally with id ${existingLocalId}`,
+      this.logger.log(
+        `Deleted local list ${localId} from external id ${externalList.id}`,
       );
-      return;
-    }
-
-    // We need to find the local list by its external_id
-    // For now, we'll skip this and assume the item creation happens via list creation
-    this.logger.warn(
-      `Cannot create standalone item without knowing parent list mapping. External item id: ${externalItem.id}`,
-    );
+    });
   }
 
   private async updateLocalItem(jobData: InboundJob): Promise<void> {
     const externalItem = jobData.externalData as ExternalTodoItem;
 
-    // Find local item by external_id using SyncMapping
-    const localId = await this.syncMappingRepository.findLocalIdByExternalId(
+    const syncRegister = await this.syncMappingService.findByExternalId(
       externalItem.id,
       'TodoItem',
     );
 
-    if (!localId) {
+    if (!syncRegister?.todoItemId) {
       this.logger.warn(
         `Item with external_id ${externalItem.id} not found locally. Cannot update.`,
       );
       return;
     }
 
-    await this.todoItemService.update(localId, {
-      title: externalItem.description,
-      description: externalItem.description,
-      done: externalItem.completed,
-    });
+    const localItem = await this.todoItemService.get(syncRegister.todoItemId);
+    if (!localItem) {
+      this.logger.warn(
+        `Local item ${syncRegister.todoItemId} not found. Cannot update from external id ${externalItem.id}`,
+      );
+      return;
+    }
 
-    // Calculate checksum for the external item
-    const checkSync = this.checksumService.calculateForItem(externalItem);
+    if (syncRegister) {
+      const hasConflict = this.conflictResolutionService.hasConflict(
+        localItem.updated_at,
+        new Date(externalItem.updated_at),
+        syncRegister.lastSyncedAt,
+      );
 
-    // Update sync register
-    await this.syncMappingRepository.upsert(
-      localId,
-      externalItem.id,
-      'TodoItem',
-      'external-api',
-      checkSync,
-    );
+      if (hasConflict) {
+        this.logger.warn(
+          `Conflict detected for item ${syncRegister.todoItemId} (external_id: ${externalItem.id})`,
+        );
 
-    this.logger.log(
-      `Updated local item ${localId} from external id ${externalItem.id}`,
-    );
+        const resolution = this.conflictResolutionService.resolveConflict(
+          localItem,
+          externalItem,
+        );
+
+        if (resolution === 'keep_local') {
+          this.logger.log(
+            `Conflict resolved: keeping local version for item ${syncRegister.todoItemId}`,
+          );
+          const checkSync = this.checksumService.calculateForItem(localItem);
+          await this.syncMappingService.updateSync(
+            localItem.id,
+            'TodoItem',
+            'external-api',
+            checkSync,
+          );
+          return;
+        } else if (resolution === 'manual_review') {
+          this.logger.error(
+            `Conflict requires manual review for item ${syncRegister.todoItemId}`,
+          );
+          await this.syncMappingService.markAsConflict(
+            syncRegister.todoItemId,
+            'TodoItem',
+            `Conflict detected: local updated_at=${localItem.updated_at.toISOString()}, external updated_at=${externalItem.updated_at}, last_synced=${syncRegister.lastSyncedAt.toISOString()}`,
+            'external-api',
+          );
+          return;
+        }
+      }
+
+      // No conflict or resolved with use_external - proceed with update
+      await this.dataSource.transaction(async (manager) => {
+        await this.todoItemService.update(
+          localItem.id,
+          {
+            title: externalItem.description,
+            description: externalItem.description,
+            done: externalItem.completed,
+          },
+          undefined,
+          manager,
+        );
+
+        const checkSync = this.checksumService.calculateForItem(externalItem);
+
+        await this.syncMappingService.updateSync(
+          localItem.id,
+          'TodoItem',
+          'external-api',
+          checkSync,
+          manager,
+        );
+
+        this.logger.log(
+          `Updated local item ${localItem.id} from external id ${externalItem.id}`,
+        );
+      });
+    }
   }
 
   private async deleteLocalItem(jobData: InboundJob): Promise<void> {
     const externalItem = jobData.externalData as ExternalTodoItem;
 
-    // Find local item by external_id using SyncMapping
-    const localId = await this.syncMappingRepository.findLocalIdByExternalId(
+    const localId = await this.syncMappingService.findLocalIdByExternalId(
       externalItem.id,
       'TodoItem',
     );
@@ -351,13 +378,19 @@ export class InboundSyncProcessor {
       return;
     }
 
-    await this.todoItemService.delete(localId);
+    await this.dataSource.transaction(async (manager) => {
+      await this.todoItemService.delete(localId, undefined, manager);
 
-    // Delete the sync register entry
-    await this.syncMappingRepository.deleteByLocalId(localId, 'TodoItem');
+      await this.syncMappingService.deleteByLocalId(
+        localId,
+        'TodoItem',
+        'external-api',
+        manager,
+      );
 
-    this.logger.log(
-      `Deleted local item ${localId} from external id ${externalItem.id}`,
-    );
+      this.logger.log(
+        `Deleted local item ${localId} from external id ${externalItem.id}`,
+      );
+    });
   }
 }

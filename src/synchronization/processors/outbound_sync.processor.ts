@@ -5,7 +5,7 @@ import { OutboundJob, QUEUE_NAMES } from '../interfaces/sync_job.interface';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
 import { TodoListService } from '../../todo_list/services/todo_list.service';
 import { TodoItemService } from '../../todo_item/services/todo_item.service';
-import { SyncMappingRepository } from '../services/sync_mapping.repository';
+import { SyncMappingService } from '../services/sync_mapping.service';
 import { TodoList } from '../../todo_list/entities/todo_list.entity';
 import { TodoItem } from '../../todo_item/entities/todo_item.entity';
 
@@ -17,7 +17,7 @@ export class OutboundSyncProcessor {
     private readonly externalApiService: ExternalApiService,
     private readonly todoListsService: TodoListService,
     private readonly todoItemService: TodoItemService,
-    private readonly syncMappingRepository: SyncMappingRepository,
+    private readonly syncMappingService: SyncMappingService,
   ) {
     this.logger.log(
       `✅ OutboundSyncProcessor initialized and listening to queue: ${QUEUE_NAMES.OUTBOUND}`,
@@ -25,12 +25,9 @@ export class OutboundSyncProcessor {
   }
 
   // Handle all outbound job types
-  @Process('PUSH_NEW_LIST')
-  @Process('PUSH_UPDATE_LIST')
-  @Process('PUSH_DELETE_LIST')
-  @Process('PUSH_NEW_ITEM')
-  @Process('PUSH_UPDATE_ITEM')
-  @Process('PUSH_DELETE_ITEM')
+  // Note: @Process() without arguments listens to ALL jobs in this queue
+  // This is necessary because NestJS/Bull doesn't support multiple @Process decorators on the same method
+  @Process()
   async handleOutboundJob(job: Job<OutboundJob>): Promise<void> {
     this.logger.log(
       `Processing outbound job: ${job.data.type} for local ${job.data.entityType} ID: ${job.data.localId}`,
@@ -93,8 +90,7 @@ export class OutboundSyncProcessor {
       items: [], // Items will be synced separately
     });
 
-    // Register the mapping in SyncMapping
-    await this.syncMappingRepository.upsert(
+    await this.syncMappingService.create(
       localList.id,
       externalList.id,
       'TodoList',
@@ -109,7 +105,7 @@ export class OutboundSyncProcessor {
     const localList = jobData.localData as TodoList;
 
     // Find external ID using SyncMapping
-    const externalId = await this.syncMappingRepository.findExternalIdByLocalId(
+    const externalId = await this.syncMappingService.findExternalIdByLocalId(
       localList.id,
       'TodoList',
     );
@@ -135,7 +131,7 @@ export class OutboundSyncProcessor {
     const localList = jobData.localData as TodoList;
 
     // Find external ID using SyncMapping
-    const externalId = await this.syncMappingRepository.findExternalIdByLocalId(
+    const externalId = await this.syncMappingService.findExternalIdByLocalId(
       localList.id,
       'TodoList',
     );
@@ -151,7 +147,7 @@ export class OutboundSyncProcessor {
     await this.externalApiService.deleteTodoList(externalId);
 
     // Delete sync register entry
-    await this.syncMappingRepository.deleteByLocalId(localList.id, 'TodoList');
+    await this.syncMappingService.deleteByLocalId(localList.id, 'TodoList');
 
     this.logger.log(
       `Deleted list from external API. Local ID: ${localList.id}, External ID: ${externalId}`,
@@ -173,7 +169,7 @@ export class OutboundSyncProcessor {
 
     // Find parent list external ID using SyncMapping
     const parentExternalId =
-      await this.syncMappingRepository.findExternalIdByLocalId(
+      await this.syncMappingService.findExternalIdByLocalId(
         parentList.id,
         'TodoList',
       );
@@ -197,7 +193,7 @@ export class OutboundSyncProcessor {
     const localItem = jobData.localData as TodoItem;
 
     // Find external ID using SyncMapping
-    const externalId = await this.syncMappingRepository.findExternalIdByLocalId(
+    const externalId = await this.syncMappingService.findExternalIdByLocalId(
       localItem.id,
       'TodoItem',
     );
@@ -219,7 +215,7 @@ export class OutboundSyncProcessor {
 
     // Find parent list external ID
     const parentExternalId =
-      await this.syncMappingRepository.findExternalIdByLocalId(
+      await this.syncMappingService.findExternalIdByLocalId(
         parentList.id,
         'TodoList',
       );
@@ -242,7 +238,7 @@ export class OutboundSyncProcessor {
     const localItem = jobData.localData as TodoItem;
 
     // Find external ID using SyncMapping
-    const externalId = await this.syncMappingRepository.findExternalIdByLocalId(
+    const externalId = await this.syncMappingService.findExternalIdByLocalId(
       localItem.id,
       'TodoItem',
     );
@@ -255,7 +251,7 @@ export class OutboundSyncProcessor {
     }
 
     // Delete sync register entry
-    await this.syncMappingRepository.deleteByLocalId(localItem.id, 'TodoItem');
+    await this.syncMappingService.deleteByLocalId(localItem.id, 'TodoItem');
 
     // Note: The external API doesn't have a direct endpoint to delete individual items
     // We would need to get the full list, remove the item, and push the entire list back

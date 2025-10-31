@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, EntityManager, FindOptionsWhere } from 'typeorm';
 import { TodoItem } from '../entities/todo_item.entity';
 import { CreateTodoItemDto } from '../dtos/create_todo_item';
 import { UpdateTodoItemDto } from '../dtos/update_todo_item';
@@ -21,19 +21,33 @@ export class TodoItemService {
   }
 
   async get(id: number, todoListId?: number): Promise<TodoItem | null> {
-    return await this.todoItemRepository.findOneBy({ id, todoListId });
+    const where: FindOptionsWhere<TodoItem> = { id };
+    if (todoListId !== undefined) {
+      where.todoListId = todoListId;
+    }
+    return await this.todoItemRepository.findOneBy(where);
   }
 
-  async create(dto: CreateTodoItemDto): Promise<TodoItem> {
-    const list = await this.todoListsService.get(dto.todoListId);
-    if (!list) {
-      throw new NotFoundException(
-        `TodoList with id ${dto.todoListId} not found`,
-      );
+  async create(
+    dto: CreateTodoItemDto,
+    manager?: EntityManager,
+  ): Promise<TodoItem> {
+    const repo = manager
+      ? manager.getRepository(TodoItem)
+      : this.todoItemRepository;
+
+    // Skip validation if within a transaction (assumes list exists)
+    if (!manager) {
+      const list = await this.todoListsService.get(dto.todoListId);
+      if (!list) {
+        throw new NotFoundException(
+          `TodoList with id ${dto.todoListId} not found`,
+        );
+      }
     }
 
-    const todoItem = this.todoItemRepository.create(dto);
-    const saved = await this.todoItemRepository.save(todoItem);
+    const todoItem = repo.create(dto);
+    const saved = await repo.save(todoItem);
     return saved;
   }
 
@@ -41,21 +55,38 @@ export class TodoItemService {
     id: number,
     dto: UpdateTodoItemDto,
     todoListId?: number,
+    manager?: EntityManager,
   ): Promise<TodoItem> {
+    const repo = manager
+      ? manager.getRepository(TodoItem)
+      : this.todoItemRepository;
     const item = await this.get(id, todoListId);
     if (!item) {
       throw new NotFoundException(`TodoItem with id ${id} not found`);
     }
-    const updated = await this.todoItemRepository.save({ ...item, ...dto });
+    await repo.update(id, dto);
+    const updated = await repo.findOneBy({ id });
+    if (!updated) {
+      throw new NotFoundException(
+        `TodoItem with id ${id} not found after update`,
+      );
+    }
     return updated;
   }
 
-  async delete(id: number, todoListId?: number): Promise<TodoItem> {
+  async delete(
+    id: number,
+    todoListId?: number,
+    manager?: EntityManager,
+  ): Promise<TodoItem> {
+    const repo = manager
+      ? manager.getRepository(TodoItem)
+      : this.todoItemRepository;
     const item = await this.get(id, todoListId);
     if (!item) {
       throw new NotFoundException(`TodoItem with id ${id} not found`);
     }
-    await this.todoItemRepository.softDelete(id);
+    await repo.softDelete(id);
     return item;
   }
 
@@ -64,8 +95,13 @@ export class TodoItemService {
     if (!item) {
       throw new NotFoundException(`TodoItem with id ${id} not found`);
     }
-    item.done = true;
-    const updated = await this.todoItemRepository.save(item);
+    await this.todoItemRepository.update(id, { done: true });
+    const updated = await this.todoItemRepository.findOneBy({ id });
+    if (!updated) {
+      throw new NotFoundException(
+        `TodoItem with id ${id} not found after update`,
+      );
+    }
     return updated;
   }
 }

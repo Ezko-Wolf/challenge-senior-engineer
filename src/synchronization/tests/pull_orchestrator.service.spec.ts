@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PullOrchestratorService } from '../services/pull_orchestrator.service';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
-import { SyncMappingRepository } from '../services/sync_mapping.repository';
+import { SyncMappingService } from '../services/sync_mapping.service';
 import { ChecksumService } from '../services/checksum.service';
 import { SyncMapping } from '../entities/sync_mapping.entity';
 import { getQueueToken } from '@nestjs/bull';
@@ -12,7 +12,7 @@ import { TodoList } from '../../todo_list/entities/todo_list.entity';
 describe('PullOrchestratorService', () => {
   let service: PullOrchestratorService;
   let externalApiService: jest.Mocked<ExternalApiService>;
-  let syncMappingRepository: jest.Mocked<SyncMappingRepository>;
+  let syncMappingService: jest.Mocked<SyncMappingService>;
   let checksumService: jest.Mocked<ChecksumService>;
   let inboundQueue: jest.Mocked<Queue>;
   let outboundQueue: jest.Mocked<Queue>;
@@ -30,7 +30,7 @@ describe('PullOrchestratorService', () => {
       getAllTodoLists: jest.fn(),
     };
 
-    const mockSyncMappingRepository = {
+    const mocksyncMappingService = {
       findByExternalId: jest.fn(),
     };
 
@@ -47,8 +47,8 @@ describe('PullOrchestratorService', () => {
           useValue: mockExternalApiService,
         },
         {
-          provide: SyncMappingRepository,
-          useValue: mockSyncMappingRepository,
+          provide: SyncMappingService,
+          useValue: mocksyncMappingService,
         },
         {
           provide: ChecksumService,
@@ -67,7 +67,7 @@ describe('PullOrchestratorService', () => {
 
     service = module.get<PullOrchestratorService>(PullOrchestratorService);
     externalApiService = module.get(ExternalApiService);
-    syncMappingRepository = module.get(SyncMappingRepository);
+    syncMappingService = module.get(SyncMappingService);
     checksumService = module.get(ChecksumService);
     inboundQueue = module.get(getQueueToken(QUEUE_NAMES.INBOUND));
     outboundQueue = module.get(getQueueToken(QUEUE_NAMES.OUTBOUND));
@@ -93,7 +93,7 @@ describe('PullOrchestratorService', () => {
       ];
 
       externalApiService.getAllTodoLists.mockResolvedValue(mockExternalLists);
-      syncMappingRepository.findByExternalId.mockResolvedValue(null);
+      syncMappingService.findByExternalId.mockResolvedValue(null);
 
       const getAllTodoListsSpy = jest.spyOn(
         externalApiService,
@@ -105,7 +105,6 @@ describe('PullOrchestratorService', () => {
 
       expect(getAllTodoListsSpy).toHaveBeenCalled();
       expect(addSpy).toHaveBeenCalledWith(
-        'CREATE_LOCAL_LIST',
         expect.objectContaining({
           type: 'CREATE_LOCAL_LIST',
           externalData: mockExternalLists[0],
@@ -144,7 +143,7 @@ describe('PullOrchestratorService', () => {
 
       externalApiService.getAllTodoLists.mockResolvedValue(mockExternalLists);
 
-      syncMappingRepository.findByExternalId.mockResolvedValue(
+      syncMappingService.findByExternalId.mockResolvedValue(
         mockRegister as SyncMapping,
       );
 
@@ -155,7 +154,6 @@ describe('PullOrchestratorService', () => {
       await service.pullFromExternal();
 
       expect(addSpy).toHaveBeenCalledWith(
-        'UPDATE_LOCAL_LIST',
         expect.objectContaining({
           type: 'UPDATE_LOCAL_LIST',
           externalId: 'ext-1',
@@ -193,7 +191,7 @@ describe('PullOrchestratorService', () => {
 
       externalApiService.getAllTodoLists.mockResolvedValue(mockExternalLists);
 
-      syncMappingRepository.findByExternalId.mockResolvedValue(
+      syncMappingService.findByExternalId.mockResolvedValue(
         mockRegister as SyncMapping,
       );
 
@@ -233,7 +231,6 @@ describe('PullOrchestratorService', () => {
       await service.pushToExternal('PUSH_NEW_LIST', 'TodoList', mockTodoList);
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_NEW_LIST',
         {
           type: 'PUSH_NEW_LIST',
           entityType: 'TodoList',
@@ -275,7 +272,6 @@ describe('PullOrchestratorService', () => {
       );
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_UPDATE_LIST',
         expect.anything(),
         expect.objectContaining({
           jobId: 'PUSH_UPDATE_LIST-TodoList-42',

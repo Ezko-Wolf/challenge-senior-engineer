@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { CreateTodoListDto } from '../dtos/create_todo_list';
 import { UpdateTodoListDto } from '../dtos/update_todo_list';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, EntityManager } from 'typeorm';
 import { TodoList } from '../entities/todo_list.entity';
 
 @Injectable()
@@ -20,22 +20,41 @@ export class TodoListService {
     return await this.todoListRepository.findOneBy({ id });
   }
 
-  async create(dto: CreateTodoListDto): Promise<TodoList> {
-    const todoList = this.todoListRepository.create({ name: dto.name });
-    const saved = await this.todoListRepository.save(todoList);
+  async create(
+    dto: CreateTodoListDto,
+    manager?: EntityManager,
+  ): Promise<TodoList> {
+    const repo = manager
+      ? manager.getRepository(TodoList)
+      : this.todoListRepository;
+    const todoList = repo.create({ name: dto.name });
+    const saved = await repo.save(todoList);
     return saved;
   }
 
-  async update(id: number, dto: UpdateTodoListDto): Promise<TodoList> {
-    const updated = await this.todoListRepository.save({
-      id,
-      ...dto,
-    } as TodoList);
+  async update(
+    id: number,
+    dto: UpdateTodoListDto,
+    manager?: EntityManager,
+  ): Promise<TodoList> {
+    const repo = manager
+      ? manager.getRepository(TodoList)
+      : this.todoListRepository;
+    await repo.update(id, dto);
+    const updated = await repo.findOneBy({ id });
+    if (!updated) {
+      throw new NotFoundException(
+        `TodoList with id ${id} not found after update`,
+      );
+    }
     return updated;
   }
 
-  async delete(id: number): Promise<TodoList> {
-    const todoList = await this.todoListRepository.findOne({
+  async delete(id: number, manager?: EntityManager): Promise<TodoList> {
+    const repo = manager
+      ? manager.getRepository(TodoList)
+      : this.todoListRepository;
+    const todoList = await repo.findOne({
       where: { id },
       relations: ['todoItems'],
     });
@@ -44,7 +63,7 @@ export class TodoListService {
       throw new NotFoundException(`TodoList with id ${id} not found`);
     }
 
-    await this.todoListRepository.softRemove(todoList);
+    await repo.softRemove(todoList);
     return todoList;
   }
 }

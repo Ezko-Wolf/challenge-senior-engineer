@@ -58,10 +58,10 @@
 
 ```yaml
 services:
-  app:         # NestJS application
-  postgres:    # Base de datos principal
-  redis:       # Bull queues y caching
-  prism:       # Mock server de API externa (desarrollo)
+  app: # NestJS application
+  postgres: # Base de datos principal
+  redis: # Bull queues y caching
+  prism: # Mock server de API externa (desarrollo)
 ```
 
 ---
@@ -71,16 +71,17 @@ services:
 ### 1.1 Actualizar docker-compose-v2.yml
 
 **Agregar servicio Redis:**
+
 ```yaml
 redis:
   image: redis:7-alpine
   container_name: todo-redis
   ports:
-    - "6379:6379"
+    - '6379:6379'
   volumes:
     - redis_data:/data
   healthcheck:
-    test: ["CMD", "redis-cli", "ping"]
+    test: ['CMD', 'redis-cli', 'ping']
     interval: 10s
     timeout: 5s
     retries: 5
@@ -90,6 +91,7 @@ redis:
 ```
 
 **Agregar servicio Prism (Mock Server):**
+
 ```yaml
 prism:
   image: stoplight/prism:latest
@@ -99,13 +101,14 @@ prism:
   volumes:
     - .:/workspace
   ports:
-    - "4010:4010"
+    - '4010:4010'
   networks:
     - nestjs-network
   restart: unless-stopped
 ```
 
 **Actualizar volúmenes:**
+
 ```yaml
 volumes:
   postgres_data:
@@ -115,12 +118,14 @@ volumes:
 ### 1.2 Actualizar package.json
 
 **Instalar dependencias:**
+
 ```bash
 npm install @nestjs/bull bull @nestjs/schedule axios-retry @nestjs/winston winston ioredis
 npm install -D @stoplight/prism-cli
 ```
 
 **Agregar scripts:**
+
 ```json
 {
   "scripts": {
@@ -136,6 +141,7 @@ npm install -D @stoplight/prism-cli
 **DECISIÓN IMPORTANTE:** Las entidades de dominio (TodoList, TodoItem) NO necesitan campos de sincronización.
 
 **TodoList y TodoItem solo necesitan:**
+
 ```typescript
 @CreateDateColumn()
 created_at: Date;
@@ -205,6 +211,7 @@ export class SyncRegister {
 ```
 
 **Ventajas de este approach:**
+
 - ✅ Cero acoplamiento en entidades de dominio
 - ✅ Relaciones TypeORM explícitas con CASCADE DELETE
 - ✅ Soporta múltiples sistemas externos (cada entidad puede tener N registros)
@@ -233,6 +240,7 @@ src/external-api/
 ### 2.2 Definir interfaces basadas en OpenAPI spec
 
 **external-todo-list.interface.ts:**
+
 ```typescript
 export interface ExternalTodoList {
   id: string;
@@ -256,6 +264,7 @@ export interface UpdateExternalListDto {
 ```
 
 **external-todo-item.interface.ts:**
+
 ```typescript
 export interface ExternalTodoItem {
   id: string;
@@ -304,6 +313,7 @@ export class ExternalApiModule {}
 ### 2.4 external-api.service.ts
 
 **Service que hace llamadas HTTP directas usando HttpService:**
+
 - Retry logic (exponential backoff)
 - Logging estructurado
 - Error handling centralizado
@@ -317,8 +327,16 @@ import { firstValueFrom } from 'rxjs';
 import { AxiosError } from 'axios';
 import axiosRetry from 'axios-retry';
 import externalApiConfig from './external-api.config';
-import { ExternalTodoList, CreateExternalListDto, UpdateExternalListDto } from './interfaces/external-todo-list.interface';
-import { ExternalTodoItem, CreateExternalItemDto, UpdateExternalItemDto } from './interfaces/external-todo-item.interface';
+import {
+  ExternalTodoList,
+  CreateExternalListDto,
+  UpdateExternalListDto,
+} from './interfaces/external-todo-list.interface';
+import {
+  ExternalTodoItem,
+  CreateExternalItemDto,
+  UpdateExternalItemDto,
+} from './interfaces/external-todo-item.interface';
 
 @Injectable()
 export class ExternalApiService {
@@ -340,11 +358,15 @@ export class ExternalApiService {
       retryDelay: axiosRetry.exponentialDelay,
       retryCondition: (error: AxiosError) => {
         // Retry en errores de red o 408, 429, 500-504
-        return axiosRetry.isNetworkOrIdempotentRequestError(error) ||
-          [408, 429, 500, 502, 503, 504].includes(error.response?.status || 0);
+        return (
+          axiosRetry.isNetworkOrIdempotentRequestError(error) ||
+          [408, 429, 500, 502, 503, 504].includes(error.response?.status || 0)
+        );
       },
       onRetry: (retryCount, error) => {
-        this.logger.warn(`Retry attempt ${retryCount} for ${error.config?.url}`);
+        this.logger.warn(
+          `Retry attempt ${retryCount} for ${error.config?.url}`,
+        );
       },
     });
   }
@@ -354,7 +376,7 @@ export class ExternalApiService {
     try {
       this.logger.debug('Fetching all todo lists from external API');
       const { data } = await firstValueFrom(
-        this.httpService.get<ExternalTodoList[]>(`${this.baseUrl}/lists`)
+        this.httpService.get<ExternalTodoList[]>(`${this.baseUrl}/lists`),
       );
       this.logger.log(`Fetched ${data.length} lists from external API`);
       return data;
@@ -367,7 +389,7 @@ export class ExternalApiService {
   async getTodoList(id: string): Promise<ExternalTodoList> {
     try {
       const { data } = await firstValueFrom(
-        this.httpService.get<ExternalTodoList>(`${this.baseUrl}/lists/${id}`)
+        this.httpService.get<ExternalTodoList>(`${this.baseUrl}/lists/${id}`),
       );
       return data;
     } catch (error) {
@@ -380,7 +402,7 @@ export class ExternalApiService {
     try {
       this.logger.debug(`Creating list: ${dto.name}`);
       const { data } = await firstValueFrom(
-        this.httpService.post<ExternalTodoList>(`${this.baseUrl}/lists`, dto)
+        this.httpService.post<ExternalTodoList>(`${this.baseUrl}/lists`, dto),
       );
       this.logger.log(`Created list ${data.id} in external API`);
       return data;
@@ -390,10 +412,16 @@ export class ExternalApiService {
     }
   }
 
-  async updateTodoList(id: string, dto: UpdateExternalListDto): Promise<ExternalTodoList> {
+  async updateTodoList(
+    id: string,
+    dto: UpdateExternalListDto,
+  ): Promise<ExternalTodoList> {
     try {
       const { data } = await firstValueFrom(
-        this.httpService.put<ExternalTodoList>(`${this.baseUrl}/lists/${id}`, dto)
+        this.httpService.put<ExternalTodoList>(
+          `${this.baseUrl}/lists/${id}`,
+          dto,
+        ),
       );
       this.logger.log(`Updated list ${id} in external API`);
       return data;
@@ -406,7 +434,7 @@ export class ExternalApiService {
   async deleteTodoList(id: string): Promise<void> {
     try {
       await firstValueFrom(
-        this.httpService.delete(`${this.baseUrl}/lists/${id}`)
+        this.httpService.delete(`${this.baseUrl}/lists/${id}`),
       );
       this.logger.log(`Deleted list ${id} from external API`);
     } catch (error) {
@@ -416,23 +444,38 @@ export class ExternalApiService {
   }
 
   // TodoItem endpoints
-  async createTodoItem(listId: string, dto: CreateExternalItemDto): Promise<ExternalTodoItem> {
+  async createTodoItem(
+    listId: string,
+    dto: CreateExternalItemDto,
+  ): Promise<ExternalTodoItem> {
     try {
       const { data } = await firstValueFrom(
-        this.httpService.post<ExternalTodoItem>(`${this.baseUrl}/lists/${listId}/items`, dto)
+        this.httpService.post<ExternalTodoItem>(
+          `${this.baseUrl}/lists/${listId}/items`,
+          dto,
+        ),
       );
       this.logger.log(`Created item ${data.id} in list ${listId}`);
       return data;
     } catch (error) {
-      this.logger.error(`Failed to create item in list ${listId}: ${error.message}`);
+      this.logger.error(
+        `Failed to create item in list ${listId}: ${error.message}`,
+      );
       throw error;
     }
   }
 
-  async updateTodoItem(listId: string, itemId: string, dto: UpdateExternalItemDto): Promise<ExternalTodoItem> {
+  async updateTodoItem(
+    listId: string,
+    itemId: string,
+    dto: UpdateExternalItemDto,
+  ): Promise<ExternalTodoItem> {
     try {
       const { data } = await firstValueFrom(
-        this.httpService.put<ExternalTodoItem>(`${this.baseUrl}/lists/${listId}/items/${itemId}`, dto)
+        this.httpService.put<ExternalTodoItem>(
+          `${this.baseUrl}/lists/${listId}/items/${itemId}`,
+          dto,
+        ),
       );
       this.logger.log(`Updated item ${itemId} in list ${listId}`);
       return data;
@@ -445,7 +488,9 @@ export class ExternalApiService {
   async deleteTodoItem(listId: string, itemId: string): Promise<void> {
     try {
       await firstValueFrom(
-        this.httpService.delete(`${this.baseUrl}/lists/${listId}/items/${itemId}`)
+        this.httpService.delete(
+          `${this.baseUrl}/lists/${listId}/items/${itemId}`,
+        ),
       );
       this.logger.log(`Deleted item ${itemId} from list ${listId}`);
     } catch (error) {
@@ -474,6 +519,7 @@ export default registerAs('externalApi', () => ({
 ### 2.6 Estado de implementación (Completado)
 
 **✅ Implementado:**
+
 - Todas las interfaces y DTOs
 - ExternalApiService con retry logic (exponential backoff)
 - Tests unitarios (5 tests pasando)
@@ -481,11 +527,13 @@ export default registerAs('externalApi', () => ({
 - Arrow function para `exponentialDelay` (evita unbound-method warning)
 
 **⚠️ Pendiente para Fase 12:**
+
 - Reemplazar `eslint-disable @typescript-eslint/no-unsafe-member-access` por manejo de errores tipado
 - Implementar custom exceptions para errores de API externa
 - Global exception filter
 
 **Decisiones tomadas:**
+
 - Retry attempts: 3 en capa HTTP (suficiente para fallos transitorios)
 - Bull Queue manejará reintentos más largos (Fase 3-4)
 - ConfigModule global en lugar de `dotenv/config` directo
@@ -520,10 +568,15 @@ export class AppModule {}
 ### 3.2 Estructura de Jobs
 
 **Inbound Queue (External → Local):**
+
 ```typescript
 interface InboundJob {
-  type: 'CREATE_LOCAL_LIST' | 'UPDATE_LOCAL_LIST' | 'DELETE_LOCAL_LIST' |
-        'CREATE_LOCAL_ITEM' | 'UPDATE_LOCAL_ITEM' | 'DELETE_LOCAL_ITEM';
+  type:
+    | 'CREATE_LOCAL_LIST'
+    | 'UPDATE_LOCAL_LIST'
+    | 'DELETE_LOCAL_LIST'
+    | 'UPDATE_LOCAL_ITEM'
+    | 'DELETE_LOCAL_ITEM';
   externalData: ExternalTodoList | ExternalTodoItem;
   externalId: string;
   timestamp: Date;
@@ -531,10 +584,16 @@ interface InboundJob {
 ```
 
 **Outbound Queue (Local → External):**
+
 ```typescript
 interface OutboundJob {
-  type: 'PUSH_NEW_LIST' | 'PUSH_UPDATE_LIST' | 'PUSH_DELETE_LIST' |
-        'PUSH_NEW_ITEM' | 'PUSH_UPDATE_ITEM' | 'PUSH_DELETE_ITEM';
+  type:
+    | 'PUSH_NEW_LIST'
+    | 'PUSH_UPDATE_LIST'
+    | 'PUSH_DELETE_LIST'
+    | 'PUSH_NEW_ITEM'
+    | 'PUSH_UPDATE_ITEM'
+    | 'PUSH_DELETE_ITEM';
   entityType: 'TodoList' | 'TodoItem';
   localId: number;
   localData: TodoList | TodoItem;
@@ -544,10 +603,10 @@ interface OutboundJob {
 
 ### 3.3 Configuración de Retry
 
-| Queue | Attempts | Backoff | Razón |
-|-------|----------|---------|-------|
-| Inbound | 3 | Exponencial (1s, 2s, 4s) | El próximo polling lo reintentará |
-| Outbound | 5 | Exponencial (2s, 4s, 8s, 16s, 32s) | Crítico, perdemos cambios del usuario |
+| Queue    | Attempts | Backoff                            | Razón                                 |
+| -------- | -------- | ---------------------------------- | ------------------------------------- |
+| Inbound  | 3        | Exponencial (1s, 2s, 4s)           | El próximo polling lo reintentará     |
+| Outbound | 5        | Exponencial (2s, 4s, 8s, 16s, 32s) | Crítico, perdemos cambios del usuario |
 
 ### 3.4 Job Deduplication
 
@@ -599,6 +658,7 @@ src/
 ```
 
 **Razones:**
+
 - ✅ Cohesión: Los processors dependen de `SyncRegisterService` del mismo módulo
 - ✅ Patrón NestJS: Agrupar por dominio funcional
 - ✅ Separation of Concerns: `worker.ts` solo bootstrapea el contexto de aplicación sin HTTP
@@ -654,12 +714,14 @@ void bootstrap();
 ```
 
 **Ventajas:**
+
 - No consume recursos del servidor HTTP
 - Puede escalar horizontalmente (múltiples workers)
 - Fácil de monitorear y reiniciar independientemente
 - Usa el mismo AppModule (mismas dependencias, config, TypeORM)
 
 **Uso en Docker:**
+
 ```yaml
 worker:
   build: .
@@ -734,9 +796,14 @@ export class InboundWorker {
         checkSync: this.calculateChecksum(localList),
       });
 
-      this.logger.log(`Created local list ${localList.id} from external ${externalId}`);
+      this.logger.log(
+        `Created local list ${localList.id} from external ${externalId}`,
+      );
     } catch (error) {
-      this.logger.error(`Failed to create local list: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to create local list: ${error.message}`,
+        error.stack,
+      );
       throw error; // Bull retry
     }
   }
@@ -781,11 +848,12 @@ export class OutboundWorker {
       const externalList = await this.externalApiService.createTodoList({
         source_id: process.env.SOURCE_SYSTEM_ID || 'local-instance',
         name: localData.name,
-        items: localData.todoItems?.map(item => ({
-          source_id: `${process.env.SOURCE_SYSTEM_ID}-item-${item.id}`,
-          description: item.description,
-          completed: item.done,
-        })) || [],
+        items:
+          localData.todoItems?.map((item) => ({
+            source_id: `${process.env.SOURCE_SYSTEM_ID}-item-${item.id}`,
+            description: item.description,
+            completed: item.done,
+          })) || [],
       });
 
       // 2. Crear registro
@@ -796,7 +864,9 @@ export class OutboundWorker {
         checkSync: this.calculateChecksum(localData),
       });
 
-      this.logger.log(`Pushed list ${localId} to external API as ${externalList.id}`);
+      this.logger.log(
+        `Pushed list ${localId} to external API as ${externalList.id}`,
+      );
     } catch (error) {
       this.logger.error(`Failed to push list ${localId}: ${error.message}`);
 
@@ -864,7 +934,9 @@ export class SyncService {
     try {
       const externalLists = await this.externalApiService.getAllTodoLists();
 
-      this.logger.log(`Fetched ${externalLists.length} lists from external API`);
+      this.logger.log(
+        `Fetched ${externalLists.length} lists from external API`,
+      );
 
       for (const externalList of externalLists) {
         await this.processExternalList(externalList);
@@ -953,7 +1025,11 @@ export class TodoListsController {
     const todoList = await this.todoListService.create(createDto);
 
     // Hook: Encolar para sincronización
-    await this.syncService.pushToExternal('PUSH_NEW_LIST', 'TodoList', todoList);
+    await this.syncService.pushToExternal(
+      'PUSH_NEW_LIST',
+      'TodoList',
+      todoList,
+    );
 
     return todoList;
   }
@@ -963,7 +1039,11 @@ export class TodoListsController {
     const todoList = await this.todoListService.update(id, updateDto);
 
     // Hook: Encolar para sincronización
-    await this.syncService.pushToExternal('PUSH_UPDATE_LIST', 'TodoList', todoList);
+    await this.syncService.pushToExternal(
+      'PUSH_UPDATE_LIST',
+      'TodoList',
+      todoList,
+    );
 
     return todoList;
   }
@@ -974,7 +1054,11 @@ export class TodoListsController {
     await this.todoListService.softDelete(id);
 
     // Hook: Encolar para sincronización
-    await this.syncService.pushToExternal('PUSH_DELETE_LIST', 'TodoList', todoList);
+    await this.syncService.pushToExternal(
+      'PUSH_DELETE_LIST',
+      'TodoList',
+      todoList,
+    );
 
     return { deleted: true };
   }
@@ -1043,12 +1127,17 @@ import { createHash } from 'crypto';
 
 @Injectable()
 export class ChecksumService {
-  calculate(entity: TodoList | TodoItem | ExternalTodoList | ExternalTodoItem): string {
+  calculate(
+    entity: TodoList | TodoItem | ExternalTodoList | ExternalTodoItem,
+  ): string {
     // Extraer solo campos relevantes (excluir IDs, timestamps de sync)
     const relevantData = this.extractRelevantFields(entity);
 
     // Serializar con claves ordenadas para consistencia
-    const serialized = JSON.stringify(relevantData, Object.keys(relevantData).sort());
+    const serialized = JSON.stringify(
+      relevantData,
+      Object.keys(relevantData).sort(),
+    );
 
     // MD5 hash
     return createHash('md5').update(serialized).digest('hex');
@@ -1059,10 +1148,11 @@ export class ChecksumService {
       // TodoList
       return {
         name: entity.name,
-        items: entity.items?.map(i => ({
-          description: i.description,
-          completed: i.completed || i.done,
-        })) || [],
+        items:
+          entity.items?.map((i) => ({
+            description: i.description,
+            completed: i.completed || i.done,
+          })) || [],
       };
     } else {
       // TodoItem
@@ -1130,6 +1220,7 @@ export const validationSchema = Joi.object({
 ### 9.1 Tests Unitarios
 
 **sync.service.spec.ts:**
+
 ```typescript
 describe('SyncService', () => {
   let service: SyncService;
@@ -1167,7 +1258,10 @@ describe('SyncService', () => {
 
     await service.pullFromExternal();
 
-    expect(inboundQueue.add).toHaveBeenCalledWith('CREATE_LOCAL_LIST', expect.any(Object));
+    expect(inboundQueue.add).toHaveBeenCalledWith(
+      'CREATE_LOCAL_LIST',
+      expect.any(Object),
+    );
   });
 });
 ```
@@ -1246,7 +1340,7 @@ this.logger.log({
 
 ### 11.1 README.md
 
-```markdown
+````markdown
 # Todo API with External Sync
 
 ## Quick Start
@@ -1257,8 +1351,10 @@ this.logger.log({
    ```bash
    npm run docker:dev
    ```
+````
 
 2. Run migrations:
+
    ```bash
    npm run migration:run
    ```
@@ -1283,6 +1379,7 @@ npm run docker:logs:sync
 ## Environment Variables
 
 See `.env.example` for all configuration options.
+
 ```
 
 ### 11.2 NOTES.txt
@@ -1320,49 +1417,51 @@ Ver archivo `NOTES.md` (se creará en el siguiente paso).
 ## Estructura Final
 
 ```
+
 src/
 ├── sync/
-│   ├── sync.module.ts
-│   ├── sync.service.ts
-│   ├── sync.service.spec.ts
-│   ├── sync-register.entity.ts
-│   ├── sync-register.service.ts
-│   ├── workers/
-│   │   ├── inbound.worker.ts
-│   │   ├── inbound.worker.spec.ts
-│   │   ├── outbound.worker.ts
-│   │   └── outbound.worker.spec.ts
-│   ├── strategies/
-│   │   ├── conflict-resolution.service.ts
-│   │   ├── conflict-resolution.service.spec.ts
-│   │   └── checksum.service.ts
-│   └── mappers/
-│       ├── todo-list.mapper.ts
-│       └── todo-item.mapper.ts
+│ ├── sync.module.ts
+│ ├── sync.service.ts
+│ ├── sync.service.spec.ts
+│ ├── sync-register.entity.ts
+│ ├── sync-register.service.ts
+│ ├── workers/
+│ │ ├── inbound.worker.ts
+│ │ ├── inbound.worker.spec.ts
+│ │ ├── outbound.worker.ts
+│ │ └── outbound.worker.spec.ts
+│ ├── strategies/
+│ │ ├── conflict-resolution.service.ts
+│ │ ├── conflict-resolution.service.spec.ts
+│ │ └── checksum.service.ts
+│ └── mappers/
+│ ├── todo-list.mapper.ts
+│ └── todo-item.mapper.ts
 ├── external-api/
-│   ├── external-api.module.ts
-│   ├── external-api.service.ts
-│   ├── external-api.service.spec.ts
-│   ├── external-api.config.ts
-│   ├── interfaces/
-│   │   ├── external-todo-list.interface.ts
-│   │   └── external-todo-item.interface.ts
-│   └── exceptions/
-│       └── external-api.exception.ts
+│ ├── external-api.module.ts
+│ ├── external-api.service.ts
+│ ├── external-api.service.spec.ts
+│ ├── external-api.config.ts
+│ ├── interfaces/
+│ │ ├── external-todo-list.interface.ts
+│ │ └── external-todo-item.interface.ts
+│ └── exceptions/
+│ └── external-api.exception.ts
 ├── todo_lists/ (modificados)
-│   ├── todo_list.entity.ts (+created_at, +updated_at)
-│   └── todo_lists.controller.ts (+sync hooks)
+│ ├── todo_list.entity.ts (+created_at, +updated_at)
+│ └── todo_lists.controller.ts (+sync hooks)
 ├── todo_item/ (modificados)
-│   ├── todo_item.entity.ts (+created_at, +updated_at)
-│   └── todo_item.controller.ts (+sync hooks)
+│ ├── todo_item.entity.ts (+created_at, +updated_at)
+│ └── todo_item.controller.ts (+sync hooks)
 └── config/
-    ├── logger.config.ts
-    └── validation.schema.ts
+├── logger.config.ts
+└── validation.schema.ts
 
 NOTES.md
 implementationPlan.md
 docker-compose-v2.yml
 .env
+
 ```
 
 ---
@@ -1372,6 +1471,7 @@ docker-compose-v2.yml
 ### 12.1 Crear jerarquía de excepciones
 
 ```
+
 src/common/exceptions/
 ├── base.exception.ts
 ├── external-api.exception.ts
@@ -1379,7 +1479,8 @@ src/common/exceptions/
 ├── validation.exception.ts
 ├── sync.exception.ts
 └── index.ts
-```
+
+````
 
 ### 12.2 base.exception.ts
 
@@ -1406,7 +1507,7 @@ export abstract class BaseException extends Error {
     };
   }
 }
-```
+````
 
 ### 12.3 external-api.exception.ts
 
@@ -1414,10 +1515,7 @@ export abstract class BaseException extends Error {
 import { BaseException } from './base.exception';
 
 export class ExternalApiException extends BaseException {
-  constructor(
-    message: string,
-    context?: Record<string, any>,
-  ) {
+  constructor(message: string, context?: Record<string, any>) {
     super(message, 'EXTERNAL_API_ERROR', 502, context);
   }
 }
@@ -1483,7 +1581,12 @@ async getAllTodoLists(): Promise<ExternalTodoList[]> {
 ### 12.5 Global Exception Filter
 
 ```typescript
-import { ExceptionFilter, Catch, ArgumentsHost, HttpException } from '@nestjs/common';
+import {
+  ExceptionFilter,
+  Catch,
+  ArgumentsHost,
+  HttpException,
+} from '@nestjs/common';
 import { BaseException } from '../exceptions/base.exception';
 
 @Catch()
@@ -1506,10 +1609,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       code = exception.code;
       context = exception.context || {};
 
-      this.logger.error(
-        `[${code}] ${message}`,
-        exception.stack,
-      );
+      this.logger.error(`[${code}] ${message}`, exception.stack);
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       message = exception.message;
@@ -1519,10 +1619,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     } else if (exception instanceof Error) {
       message = exception.message;
 
-      this.logger.error(
-        'Unhandled exception',
-        exception.stack,
-      );
+      this.logger.error('Unhandled exception', exception.stack);
     }
 
     response.status(status).json({
@@ -1598,10 +1695,12 @@ async function bootstrap() {
    - ✅ Tests unitarios (11 tests pasando)
    - ✅ Integración en SyncService y Processors
 10. ✅ Implementar Fase 8: Configuración y Variables de Entorno
-   - ✅ Archivo .env actualizado con todas las variables
-   - ✅ Creado .env.example como template
-   - ✅ TypeOrmModule migrado a usar ConfigService (consistencia con BullModule)
-   - ✅ Todas las configuraciones centralizadas en ConfigModule.forRoot()
+
+- ✅ Archivo .env actualizado con todas las variables
+- ✅ Creado .env.example como template
+- ✅ TypeOrmModule migrado a usar ConfigService (consistencia con BullModule)
+- ✅ Todas las configuraciones centralizadas en ConfigModule.forRoot()
+
 11. ⏳ Implementar Fase 9: Testing
 12. ⏳ Implementar Fase 10: Logging y Observabilidad
 13. ⏳ Implementar Fase 11: Documentación

@@ -3,7 +3,7 @@ import { OutboundSyncProcessor } from '../processors/outbound_sync.processor';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
 import { TodoListService } from '../../todo_list/services/todo_list.service';
 import { TodoItemService } from '../../todo_item/services/todo_item.service';
-import { SyncMappingRepository } from '../services/sync_mapping.repository';
+import { SyncMappingService } from '../services/sync_mapping.service';
 import { Job } from 'bull';
 import { OutboundJob } from '../interfaces/sync_job.interface';
 import { TodoList } from '../../todo_list/entities/todo_list.entity';
@@ -13,7 +13,7 @@ describe('OutboundSyncProcessor', () => {
   let processor: OutboundSyncProcessor;
   let externalApiService: jest.Mocked<ExternalApiService>;
   let todoListsService: jest.Mocked<TodoListService>;
-  let syncMappingRepository: jest.Mocked<SyncMappingRepository>;
+  let syncMappingService: jest.Mocked<SyncMappingService>;
 
   const mockExternalApiService = {
     createTodoList: jest.fn(),
@@ -33,10 +33,11 @@ describe('OutboundSyncProcessor', () => {
     get: jest.fn(),
   };
 
-  const mockSyncMappingRepository = {
+  const mocksyncMappingService = {
     findLocalIdByExternalId: jest.fn(),
     findExternalIdByLocalId: jest.fn(),
-    upsert: jest.fn(),
+    create: jest.fn(),
+    updateSync: jest.fn(),
     deleteByLocalId: jest.fn(),
   };
 
@@ -57,8 +58,8 @@ describe('OutboundSyncProcessor', () => {
           useValue: mockTodoItemService,
         },
         {
-          provide: SyncMappingRepository,
-          useValue: mockSyncMappingRepository,
+          provide: SyncMappingService,
+          useValue: mocksyncMappingService,
         },
       ],
     }).compile();
@@ -66,7 +67,7 @@ describe('OutboundSyncProcessor', () => {
     processor = module.get<OutboundSyncProcessor>(OutboundSyncProcessor);
     externalApiService = module.get(ExternalApiService);
     todoListsService = module.get(TodoListService);
-    syncMappingRepository = module.get(SyncMappingRepository);
+    syncMappingService = module.get(SyncMappingService);
 
     jest.clearAllMocks();
   });
@@ -107,7 +108,7 @@ describe('OutboundSyncProcessor', () => {
         externalApiService,
         'createTodoList',
       );
-      const upsertSpy = jest.spyOn(syncMappingRepository, 'upsert');
+      const createSyncSpy = jest.spyOn(syncMappingService, 'create');
 
       await processor.handleOutboundJob(mockJob);
 
@@ -116,7 +117,7 @@ describe('OutboundSyncProcessor', () => {
         name: 'Test List',
         items: [],
       });
-      expect(upsertSpy).toHaveBeenCalledWith(1, 'ext-1', 'TodoList');
+      expect(createSyncSpy).toHaveBeenCalledWith(1, 'ext-1', 'TodoList');
     });
   });
 
@@ -139,7 +140,7 @@ describe('OutboundSyncProcessor', () => {
         data: jobData,
       } as Job<OutboundJob>;
 
-      syncMappingRepository.findExternalIdByLocalId.mockResolvedValue('ext-1');
+      syncMappingService.findExternalIdByLocalId.mockResolvedValue('ext-1');
 
       const updateTodoListSpy = jest.spyOn(
         externalApiService,
@@ -171,7 +172,7 @@ describe('OutboundSyncProcessor', () => {
         data: jobData,
       } as Job<OutboundJob>;
 
-      syncMappingRepository.findExternalIdByLocalId.mockResolvedValue(null);
+      syncMappingService.findExternalIdByLocalId.mockResolvedValue(null);
 
       const updateTodoListSpy = jest.spyOn(
         externalApiService,
@@ -203,14 +204,14 @@ describe('OutboundSyncProcessor', () => {
         data: jobData,
       } as Job<OutboundJob>;
 
-      syncMappingRepository.findExternalIdByLocalId.mockResolvedValue('ext-1');
+      syncMappingService.findExternalIdByLocalId.mockResolvedValue('ext-1');
 
       const deleteTodoListSpy = jest.spyOn(
         externalApiService,
         'deleteTodoList',
       );
       const deleteByLocalIdSpy = jest.spyOn(
-        syncMappingRepository,
+        syncMappingService,
         'deleteByLocalId',
       );
 
@@ -238,7 +239,7 @@ describe('OutboundSyncProcessor', () => {
         data: jobData,
       } as Job<OutboundJob>;
 
-      syncMappingRepository.findExternalIdByLocalId.mockResolvedValue(null);
+      syncMappingService.findExternalIdByLocalId.mockResolvedValue(null);
 
       const deleteTodoListSpy = jest.spyOn(
         externalApiService,
@@ -277,13 +278,13 @@ describe('OutboundSyncProcessor', () => {
         id: 1,
       } as TodoList);
 
-      syncMappingRepository.findExternalIdByLocalId.mockResolvedValue(
+      syncMappingService.findExternalIdByLocalId.mockResolvedValue(
         'ext-list-1',
       );
 
       const getListSpy = jest.spyOn(todoListsService, 'get');
       const findExternalIdSpy = jest.spyOn(
-        syncMappingRepository,
+        syncMappingService,
         'findExternalIdByLocalId',
       );
 
@@ -329,12 +330,12 @@ describe('OutboundSyncProcessor', () => {
       } as TodoList);
 
       // Mock external IDs - processor first checks item, then parent list
-      syncMappingRepository.findExternalIdByLocalId
+      syncMappingService.findExternalIdByLocalId
         .mockResolvedValueOnce('ext-item-5') // First call for item
         .mockResolvedValueOnce('ext-list-1'); // Second call for parent list
 
       const findExternalIdSpy = jest.spyOn(
-        syncMappingRepository,
+        syncMappingService,
         'findExternalIdByLocalId',
       );
       const getListSpy = jest.spyOn(todoListsService, 'get');
@@ -377,7 +378,7 @@ describe('OutboundSyncProcessor', () => {
         id: 1,
       } as TodoList);
 
-      syncMappingRepository.findExternalIdByLocalId
+      syncMappingService.findExternalIdByLocalId
         .mockResolvedValueOnce('ext-list-1')
         .mockResolvedValueOnce(null); // No external ID for item
 
@@ -420,16 +421,16 @@ describe('OutboundSyncProcessor', () => {
         data: jobData,
       } as Job<OutboundJob>;
 
-      syncMappingRepository.findExternalIdByLocalId.mockResolvedValue(
+      syncMappingService.findExternalIdByLocalId.mockResolvedValue(
         'ext-item-5',
       );
 
       const findExternalIdSpy = jest.spyOn(
-        syncMappingRepository,
+        syncMappingService,
         'findExternalIdByLocalId',
       );
       const deleteByLocalIdSpy = jest.spyOn(
-        syncMappingRepository,
+        syncMappingService,
         'deleteByLocalId',
       );
 
@@ -471,7 +472,7 @@ describe('OutboundSyncProcessor', () => {
         id: 1,
       } as TodoList);
 
-      syncMappingRepository.findExternalIdByLocalId
+      syncMappingService.findExternalIdByLocalId
         .mockResolvedValueOnce('ext-list-1')
         .mockResolvedValueOnce(null); // No external ID for item
 
@@ -537,8 +538,8 @@ describe('OutboundSyncProcessor', () => {
       } as Job<OutboundJob>;
 
       // Reset and reconfigure mocks to avoid test interference
-      syncMappingRepository.findExternalIdByLocalId.mockReset();
-      syncMappingRepository.findExternalIdByLocalId.mockResolvedValue('ext-1');
+      syncMappingService.findExternalIdByLocalId.mockReset();
+      syncMappingService.findExternalIdByLocalId.mockResolvedValue('ext-1');
 
       externalApiService.updateTodoList.mockReset();
       externalApiService.updateTodoList.mockRejectedValue(

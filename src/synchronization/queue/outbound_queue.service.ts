@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import { QUEUE_NAMES, OutboundJob } from '../interfaces/sync_job.interface';
@@ -11,6 +11,8 @@ import { TodoItem } from '../../todo_item/entities/todo_item.entity';
  */
 @Injectable()
 export class OutboundQueueService {
+  private readonly logger = new Logger(OutboundQueueService.name);
+
   constructor(
     @InjectQueue(QUEUE_NAMES.OUTBOUND)
     private readonly outboundQueue: Queue<OutboundJob>,
@@ -70,25 +72,42 @@ export class OutboundQueueService {
   ): Promise<void> {
     const jobId = `${operation}-${entityType}-${entity.id}`;
 
-    await this.outboundQueue.add(
-      operation,
-      {
-        type: operation,
-        entityType,
-        localId: entity.id,
-        localData: entity,
-        timestamp: new Date(),
-      },
-      {
-        jobId: jobId,
-        removeOnComplete: true,
-        removeOnFail: false,
-        attempts: 5,
-        backoff: {
-          type: 'exponential',
-          delay: 2000,
+    try {
+      await this.outboundQueue.add(
+        {
+          type: operation,
+          entityType,
+          localId: entity.id,
+          localData: entity,
+          timestamp: new Date(),
         },
-      },
-    );
+        {
+          jobId: jobId,
+          removeOnComplete: true,
+          removeOnFail: false,
+          attempts: 5,
+          backoff: {
+            type: 'exponential',
+            delay: 2000,
+          },
+        },
+      );
+
+      this.logger.log(
+        `Successfully enqueued ${operation} for ${entityType} ID: ${entity.id}`,
+      );
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
+
+      this.logger.error(
+        `Failed to enqueue ${operation} for ${entityType} ID: ${entity.id} - ${errorMessage}`,
+        errorStack,
+      );
+
+      // Re-throw so the controller can handle it appropriately
+      throw error;
+    }
   }
 }

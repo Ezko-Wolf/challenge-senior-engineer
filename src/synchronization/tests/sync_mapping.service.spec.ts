@@ -2,11 +2,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository, Not, IsNull } from 'typeorm';
-import { SyncMappingRepository } from '../services/sync_mapping.repository';
+import { SyncMappingService } from '../services/sync_mapping.service';
 import { SyncMapping } from '../entities/sync_mapping.entity';
 
-describe('SyncMappingRepository', () => {
-  let service: SyncMappingRepository;
+describe('SyncMappingService', () => {
+  let service: SyncMappingService;
   let repository: jest.Mocked<Repository<SyncMapping>>;
 
   beforeEach(async () => {
@@ -14,12 +14,13 @@ describe('SyncMappingRepository', () => {
       findOne: jest.fn(),
       create: jest.fn(),
       save: jest.fn(),
+      update: jest.fn(),
       delete: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
-        SyncMappingRepository,
+        SyncMappingService,
         {
           provide: getRepositoryToken(SyncMapping),
           useValue: mockRepository,
@@ -27,7 +28,7 @@ describe('SyncMappingRepository', () => {
       ],
     }).compile();
 
-    service = module.get<SyncMappingRepository>(SyncMappingRepository);
+    service = module.get<SyncMappingService>(SyncMappingService);
     repository = module.get(getRepositoryToken(SyncMapping));
 
     jest.clearAllMocks();
@@ -244,8 +245,8 @@ describe('SyncMappingRepository', () => {
     });
   });
 
-  describe('upsert', () => {
-    it('should create new sync mapping if not exists', async () => {
+  describe('create', () => {
+    it('should create new sync mapping for TodoList', async () => {
       const newSyncMapping: Partial<SyncMapping> = {
         id: 1,
         todoListId: 5,
@@ -256,16 +257,13 @@ describe('SyncMappingRepository', () => {
         checkSync: 'checksum-123',
       };
 
-      // No existing mapping found
-      repository.findOne.mockResolvedValue(null);
       repository.create.mockReturnValue(newSyncMapping as SyncMapping);
       repository.save.mockResolvedValue(newSyncMapping as SyncMapping);
 
-      const findOneSpy = jest.spyOn(repository, 'findOne');
       const createSpy = jest.spyOn(repository, 'create');
       const saveSpy = jest.spyOn(repository, 'save');
 
-      const result = await service.upsert(
+      const result = await service.create(
         5,
         'ext-new',
         'TodoList',
@@ -274,7 +272,6 @@ describe('SyncMappingRepository', () => {
       );
 
       expect(result).toEqual(newSyncMapping);
-      expect(findOneSpy).toHaveBeenCalledTimes(2);
       expect(createSpy).toHaveBeenCalledWith({
         todoListId: 5,
         externalId: 'ext-new',
@@ -283,80 +280,6 @@ describe('SyncMappingRepository', () => {
         syncStatus: 'synced',
         checkSync: 'checksum-123',
       });
-      expect(saveSpy).toHaveBeenCalled();
-    });
-
-    it('should update existing sync mapping found by localId', async () => {
-      const existingMapping: Partial<SyncMapping> = {
-        id: 1,
-        todoListId: 10,
-        externalId: 'ext-old',
-        externalSystem: 'external-api',
-        lastSyncedAt: new Date('2024-01-01'),
-        syncStatus: 'pending',
-        checkSync: 'old-checksum',
-      };
-
-      const updatedMapping: Partial<SyncMapping> = {
-        ...existingMapping,
-        externalId: 'ext-updated',
-        lastSyncedAt: new Date(),
-        syncStatus: 'synced',
-        checkSync: 'new-checksum',
-      };
-
-      // First call (findByLocalId) returns existing
-      repository.findOne.mockResolvedValueOnce(existingMapping as SyncMapping);
-      repository.save.mockResolvedValue(updatedMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
-      const saveSpy = jest.spyOn(repository, 'save');
-      const createSpy = jest.spyOn(repository, 'create');
-
-      const result = await service.upsert(
-        10,
-        'ext-updated',
-        'TodoList',
-        'external-api',
-        'new-checksum',
-      );
-
-      expect(result).toEqual(updatedMapping);
-      expect(findOneSpy).toHaveBeenCalledTimes(1); // Only findByLocalId
-      expect(saveSpy).toHaveBeenCalled();
-      expect(createSpy).not.toHaveBeenCalled();
-    });
-
-    it('should update existing sync mapping found by externalId (race condition)', async () => {
-      const existingMapping: Partial<SyncMapping> = {
-        id: 2,
-        todoListId: 8,
-        externalId: 'ext-race',
-        externalSystem: 'external-api',
-        lastSyncedAt: new Date('2024-01-01'),
-        syncStatus: 'synced',
-      };
-
-      // First call (findByLocalId) returns null, second call (findByExternalId) returns existing
-      repository.findOne
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(existingMapping as SyncMapping);
-
-      repository.save.mockResolvedValue(existingMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
-      const saveSpy = jest.spyOn(repository, 'save');
-
-      const result = await service.upsert(
-        15,
-        'ext-race',
-        'TodoList',
-        'external-api',
-        'checksum-abc',
-      );
-
-      expect(result.todoListId).toBe(15); // Updated to new localId
-      expect(findOneSpy).toHaveBeenCalledTimes(2);
       expect(saveSpy).toHaveBeenCalled();
     });
 
@@ -371,13 +294,12 @@ describe('SyncMappingRepository', () => {
         checkSync: null,
       };
 
-      repository.findOne.mockResolvedValue(null);
       repository.create.mockReturnValue(newItemMapping as SyncMapping);
       repository.save.mockResolvedValue(newItemMapping as SyncMapping);
 
       const createSpy = jest.spyOn(repository, 'create');
 
-      const result = await service.upsert(
+      const result = await service.create(
         25,
         'ext-item-new',
         'TodoItem',
@@ -396,6 +318,65 @@ describe('SyncMappingRepository', () => {
     });
   });
 
+  describe('updateSync', () => {
+    it('should update existing sync mapping for TodoList', async () => {
+      const existingMapping: Partial<SyncMapping> = {
+        id: 1,
+        todoListId: 10,
+        externalId: 'ext-old',
+        externalSystem: 'external-api',
+        lastSyncedAt: new Date('2024-01-01'),
+        syncStatus: 'pending',
+        checkSync: 'old-checksum',
+      };
+
+      const updatedMapping: Partial<SyncMapping> = {
+        ...existingMapping,
+        lastSyncedAt: new Date(),
+        syncStatus: 'synced',
+        checkSync: 'new-checksum',
+      };
+
+      repository.findOne
+        .mockResolvedValueOnce(existingMapping as SyncMapping)
+        .mockResolvedValueOnce(updatedMapping as SyncMapping);
+      repository.update.mockResolvedValue({
+        affected: 1,
+        raw: {},
+        generatedMaps: [],
+      });
+
+      const findOneSpy = jest.spyOn(repository, 'findOne');
+      const updateSpy = jest.spyOn(repository, 'update');
+
+      const result = await service.updateSync(
+        10,
+        'TodoList',
+        'external-api',
+        'new-checksum',
+      );
+
+      expect(result).toEqual(updatedMapping);
+      expect(findOneSpy).toHaveBeenCalledTimes(2);
+      expect(updateSpy).toHaveBeenCalledWith(
+        { todoListId: 10, externalSystem: 'external-api' },
+        expect.objectContaining({
+          lastSyncedAt: expect.any(Date),
+          syncStatus: 'synced',
+          checkSync: 'new-checksum',
+        }),
+      );
+    });
+
+    it('should throw error if sync mapping not found', async () => {
+      repository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.updateSync(999, 'TodoList', 'external-api', 'checksum'),
+      ).rejects.toThrow('Sync mapping not found for TodoList with localId 999');
+    });
+  });
+
   describe('markAsError', () => {
     it('should mark sync mapping as error and increment retry count', async () => {
       const existingMapping: Partial<SyncMapping> = {
@@ -408,18 +389,15 @@ describe('SyncMappingRepository', () => {
         retryCount: 0,
       };
 
-      const errorMapping: Partial<SyncMapping> = {
-        ...existingMapping,
-        syncStatus: 'error',
-        errorMessage: 'Network timeout',
-        retryCount: 1,
-      };
-
       repository.findOne.mockResolvedValue(existingMapping as SyncMapping);
-      repository.save.mockResolvedValue(errorMapping as SyncMapping);
+      repository.update.mockResolvedValue({
+        affected: 1,
+        raw: {},
+        generatedMaps: [],
+      });
 
       const findOneSpy = jest.spyOn(repository, 'findOne');
-      const saveSpy = jest.spyOn(repository, 'save');
+      const updateSpy = jest.spyOn(repository, 'update');
 
       await service.markAsError(10, 'TodoList', 'Network timeout');
 
@@ -429,23 +407,24 @@ describe('SyncMappingRepository', () => {
           externalSystem: 'external-api',
         },
       });
-      expect(saveSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
+      expect(updateSpy).toHaveBeenCalledWith(
+        { todoListId: 10, externalSystem: 'external-api' },
+        {
           syncStatus: 'error',
           errorMessage: 'Network timeout',
           retryCount: 1,
-        }),
+        },
       );
     });
 
     it('should do nothing if sync mapping not found', async () => {
       repository.findOne.mockResolvedValue(null);
 
-      const saveSpy = jest.spyOn(repository, 'save');
+      const updateSpy = jest.spyOn(repository, 'update');
 
       await service.markAsError(999, 'TodoList', 'Some error');
 
-      expect(saveSpy).not.toHaveBeenCalled();
+      expect(updateSpy).not.toHaveBeenCalled();
     });
   });
 

@@ -50,17 +50,17 @@ export class ChecksumService {
       name: entity.name,
     };
 
-    // Include items if present
+    const mapItems = (items: TodoItem[] | ExternalTodoItem[]) =>
+      items
+        .map((item: TodoItem | ExternalTodoItem) =>
+          this.extractRelevantFieldsForItem(item),
+        )
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
     if ('todoItems' in entity && entity.todoItems) {
-      // Local TodoList with todoItems
-      result.items = entity.todoItems
-        .map((item) => this.extractRelevantFieldsForItem(item))
-        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      result.items = mapItems(entity.todoItems);
     } else if ('items' in entity && entity.items) {
-      // External TodoList with items
-      result.items = entity.items
-        .map((item) => this.extractRelevantFieldsForItem(item))
-        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      result.items = mapItems(entity.items);
     } else {
       result.items = [];
     }

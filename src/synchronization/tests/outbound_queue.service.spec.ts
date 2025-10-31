@@ -53,7 +53,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoListCreate(mockTodoList);
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_NEW_LIST',
         {
           type: 'PUSH_NEW_LIST',
           entityType: 'TodoList',
@@ -92,7 +91,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoListUpdate(mockTodoList);
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_UPDATE_LIST',
         {
           type: 'PUSH_UPDATE_LIST',
           entityType: 'TodoList',
@@ -131,7 +129,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoListDelete(mockTodoList);
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_DELETE_LIST',
         {
           type: 'PUSH_DELETE_LIST',
           entityType: 'TodoList',
@@ -172,7 +169,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoItemCreate(mockTodoItem);
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_NEW_ITEM',
         {
           type: 'PUSH_NEW_ITEM',
           entityType: 'TodoItem',
@@ -213,7 +209,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoItemUpdate(mockTodoItem);
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_UPDATE_ITEM',
         {
           type: 'PUSH_UPDATE_ITEM',
           entityType: 'TodoItem',
@@ -254,7 +249,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoItemDelete(mockTodoItem);
 
       expect(addSpy).toHaveBeenCalledWith(
-        'PUSH_DELETE_ITEM',
         {
           type: 'PUSH_DELETE_ITEM',
           entityType: 'TodoItem',
@@ -296,7 +290,6 @@ describe('OutboundQueueService', () => {
       // Verify different operations have different jobIds
       expect(addSpy).toHaveBeenNthCalledWith(
         1,
-        'PUSH_NEW_LIST',
         expect.anything(),
         expect.objectContaining({
           jobId: 'PUSH_NEW_LIST-TodoList-100',
@@ -305,7 +298,6 @@ describe('OutboundQueueService', () => {
 
       expect(addSpy).toHaveBeenNthCalledWith(
         2,
-        'PUSH_UPDATE_LIST',
         expect.anything(),
         expect.objectContaining({
           jobId: 'PUSH_UPDATE_LIST-TodoList-100',
@@ -331,7 +323,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoListCreate(mockTodoList);
 
       expect(addSpy).toHaveBeenCalledWith(
-        expect.anything(),
         expect.anything(),
         expect.objectContaining({
           attempts: 5,
@@ -361,7 +352,6 @@ describe('OutboundQueueService', () => {
       await service.enqueueTodoItemCreate(mockTodoItem);
 
       expect(addSpy).toHaveBeenCalledWith(
-        expect.anything(),
         expect.anything(),
         expect.objectContaining({
           removeOnComplete: true,

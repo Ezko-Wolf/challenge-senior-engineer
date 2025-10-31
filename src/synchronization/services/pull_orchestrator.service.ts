@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
-import { SyncMappingRepository } from './sync_mapping.repository';
+import { SyncMappingService } from './sync_mapping.service';
 import { ChecksumService } from './checksum.service';
 import { QUEUE_NAMES, OutboundJob } from '../interfaces/sync_job.interface';
 import { TodoList } from '../../todo_list/entities/todo_list.entity';
@@ -15,7 +15,7 @@ export class PullOrchestratorService {
 
   constructor(
     private readonly externalApiService: ExternalApiService,
-    private readonly syncMappingRepository: SyncMappingRepository,
+    private readonly syncMappingService: SyncMappingService,
     private readonly checksumService: ChecksumService,
     @InjectQueue(QUEUE_NAMES.INBOUND) private readonly inboundQueue: Queue,
     @InjectQueue(QUEUE_NAMES.OUTBOUND) private readonly outboundQueue: Queue,
@@ -24,6 +24,7 @@ export class PullOrchestratorService {
   /**
    * Pull changes from external API and enqueue sync jobs.
    * Called by PullScheduler (in workers) or manually for testing.
+   * Jobs are enqueued without named types, handled by @Process() decorator.
    */
   async pullFromExternal(): Promise<void> {
     this.logger.debug('Starting pull from external API');
@@ -55,7 +56,7 @@ export class PullOrchestratorService {
     externalList: ExternalTodoList,
   ): Promise<void> {
     // 1. Check if list exists locally
-    const register = await this.syncMappingRepository.findByExternalId(
+    const register = await this.syncMappingService.findByExternalId(
       externalList.id,
       'TodoList',
     );
@@ -66,7 +67,7 @@ export class PullOrchestratorService {
         `New external list found: ${externalList.id}, enqueueing CREATE job`,
       );
 
-      await this.inboundQueue.add('CREATE_LOCAL_LIST', {
+      await this.inboundQueue.add({
         type: 'CREATE_LOCAL_LIST',
         externalData: externalList,
         externalId: externalList.id,
@@ -88,7 +89,7 @@ export class PullOrchestratorService {
         },
       );
 
-      await this.inboundQueue.add('UPDATE_LOCAL_LIST', {
+      await this.inboundQueue.add({
         type: 'UPDATE_LOCAL_LIST',
         externalData: externalList,
         externalId: externalList.id,
@@ -116,7 +117,6 @@ export class PullOrchestratorService {
     );
 
     await this.outboundQueue.add(
-      operation,
       {
         type: operation,
         entityType: entityType,

@@ -14,6 +14,7 @@ describe('TodoListController', () => {
     findOne: jest.Mock;
     findOneBy: jest.Mock;
     save: jest.Mock;
+    update: jest.Mock;
     delete: jest.Mock;
     softRemove: jest.Mock;
     create: jest.Mock;
@@ -30,6 +31,7 @@ describe('TodoListController', () => {
       findOne: jest.fn(),
       findOneBy: jest.fn(),
       save: jest.fn(),
+      update: jest.fn(),
       delete: jest.fn(),
       softRemove: jest.fn(),
       create: jest.fn(),
@@ -155,13 +157,6 @@ describe('TodoListController', () => {
     it('should update an existing todo list', async () => {
       const updateDto = { name: 'Updated List' };
       const mockDate = new Date('2025-01-01T00:00:00.000Z');
-      const existingTodoList = {
-        id: 1,
-        name: 'Old Name',
-        created_at: mockDate,
-        updated_at: mockDate,
-        deleted_at: null,
-      };
       const updatedTodoList = {
         id: 1,
         name: 'Updated List',
@@ -170,8 +165,12 @@ describe('TodoListController', () => {
         deleted_at: null,
       };
 
-      todoListRepositoryMock.findOneBy.mockResolvedValue(existingTodoList);
-      todoListRepositoryMock.save.mockResolvedValue(updatedTodoList);
+      todoListRepositoryMock.update.mockResolvedValue({
+        affected: 1,
+        raw: {},
+        generatedMaps: [],
+      });
+      todoListRepositoryMock.findOneBy.mockResolvedValue(updatedTodoList);
 
       const result = await todoListsController.update(
         { todoListId: '1' },

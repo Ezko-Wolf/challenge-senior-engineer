@@ -16,7 +16,6 @@ import { ExternalApiModule } from '../external_api/external_api.module';
  * Purpose:
  * - Ensures only workers process jobs from queues
  * - API enqueues jobs but doesn't process them
- * - Prevents duplicate job processing
  *
  * Dependencies:
  * - Imports SynchronizationModule for sync services and queue registration
@@ -31,4 +30,4 @@ import { ExternalApiModule } from '../external_api/external_api.module';
   ],
   providers: [InboundSyncProcessor, OutboundSyncProcessor],
 })
-export class SynchronizationProcessorsModule {}
+export class ProcessorsModule {}
