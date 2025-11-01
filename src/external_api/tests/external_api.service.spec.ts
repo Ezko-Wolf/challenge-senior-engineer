@@ -151,28 +151,6 @@ describe('ExternalApiService', () => {
     });
   });
 
-  describe('getTodoList', () => {
-    it('should fetch a single todo list by id', async () => {
-      const mockList = {
-        id: '1',
-        source_id: '101',
-        name: 'Test List',
-        created_at: '2025-01-01T00:00:00Z',
-        updated_at: '2025-01-01T00:00:00Z',
-        items: [],
-      };
-
-      const getSpy = jest
-        .spyOn(httpService, 'get')
-        .mockReturnValue(of(createAxiosResponse(mockList)));
-
-      const result = await service.getTodoList('1');
-
-      expect(result).toEqual(mockList);
-      expect(getSpy).toHaveBeenCalledWith(`${TEST_BASE_URL}/1`);
-    });
-  });
-
   describe('updateTodoItem', () => {
     it('should update a todo item', async () => {
       const updateDto = {

@@ -237,6 +237,6 @@ export class SyncMappingService {
         ? { todoListId: localId, externalSystem }
         : { todoItemId: localId, externalSystem };
 
-    await repo.delete(where);
+    await repo.softDelete(where);
   }
 }

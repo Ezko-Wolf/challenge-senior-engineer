@@ -4,6 +4,7 @@ import { ExternalApiService } from '../../external_api/services/external_api.ser
 import { TodoListService } from '../../todo_list/services/todo_list.service';
 import { TodoItemService } from '../../todo_item/services/todo_item.service';
 import { SyncMappingService } from '../services/sync_mapping.service';
+import { ChecksumService } from '../services/checksum.service';
 import { Job } from 'bull';
 import { OutboundJob } from '../interfaces/sync_job.interface';
 import { TodoList } from '../../todo_list/entities/todo_list.entity';
@@ -41,6 +42,11 @@ describe('OutboundSyncProcessor', () => {
     deleteByLocalId: jest.fn(),
   };
 
+  const mockChecksumService = {
+    calculateForList: jest.fn(),
+    calculateForItem: jest.fn(),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -60,6 +66,10 @@ describe('OutboundSyncProcessor', () => {
         {
           provide: SyncMappingService,
           useValue: mocksyncMappingService,
+        },
+        {
+          provide: ChecksumService,
+          useValue: mockChecksumService,
         },
       ],
     }).compile();

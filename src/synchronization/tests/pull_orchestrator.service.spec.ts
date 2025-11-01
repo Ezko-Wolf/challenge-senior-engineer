@@ -3,29 +3,17 @@ import { PullOrchestratorService } from '../services/pull_orchestrator.service';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
 import { SyncMappingService } from '../services/sync_mapping.service';
 import { ChecksumService } from '../services/checksum.service';
+import { InboundQueueService } from '../queue/inbound_queue.service';
 import { SyncMapping } from '../entities/sync_mapping.entity';
-import { getQueueToken } from '@nestjs/bull';
-import { QUEUE_NAMES } from '../interfaces/sync_job.interface';
-import { Queue } from 'bull';
-import { TodoList } from '../../todo_list/entities/todo_list.entity';
 
 describe('PullOrchestratorService', () => {
   let service: PullOrchestratorService;
   let externalApiService: jest.Mocked<ExternalApiService>;
   let syncMappingService: jest.Mocked<SyncMappingService>;
   let checksumService: jest.Mocked<ChecksumService>;
-  let inboundQueue: jest.Mocked<Queue>;
-  let outboundQueue: jest.Mocked<Queue>;
+  let inboundQueueService: jest.Mocked<InboundQueueService>;
 
   beforeEach(async () => {
-    const mockInboundQueue = {
-      add: jest.fn(),
-    };
-
-    const mockOutboundQueue = {
-      add: jest.fn(),
-    };
-
     const mockExternalApiService = {
       getAllTodoLists: jest.fn(),
     };
@@ -37,6 +25,14 @@ describe('PullOrchestratorService', () => {
     const mockChecksumService = {
       calculateForList: jest.fn(),
       calculateForItem: jest.fn(),
+    };
+
+    const mockInboundQueueService = {
+      enqueueCreateLocalList: jest.fn(),
+      enqueueUpdateLocalList: jest.fn(),
+      enqueueDeleteLocalList: jest.fn(),
+      enqueueUpdateLocalItem: jest.fn(),
+      enqueueDeleteLocalItem: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -55,12 +51,8 @@ describe('PullOrchestratorService', () => {
           useValue: mockChecksumService,
         },
         {
-          provide: getQueueToken(QUEUE_NAMES.INBOUND),
-          useValue: mockInboundQueue,
-        },
-        {
-          provide: getQueueToken(QUEUE_NAMES.OUTBOUND),
-          useValue: mockOutboundQueue,
+          provide: InboundQueueService,
+          useValue: mockInboundQueueService,
         },
       ],
     }).compile();
@@ -69,8 +61,7 @@ describe('PullOrchestratorService', () => {
     externalApiService = module.get(ExternalApiService);
     syncMappingService = module.get(SyncMappingService);
     checksumService = module.get(ChecksumService);
-    inboundQueue = module.get(getQueueToken(QUEUE_NAMES.INBOUND));
-    outboundQueue = module.get(getQueueToken(QUEUE_NAMES.OUTBOUND));
+    inboundQueueService = module.get(InboundQueueService);
 
     jest.clearAllMocks();
   });
@@ -99,18 +90,15 @@ describe('PullOrchestratorService', () => {
         externalApiService,
         'getAllTodoLists',
       );
-      const addSpy = jest.spyOn(inboundQueue, 'add');
+      const enqueueSpy = jest.spyOn(
+        inboundQueueService,
+        'enqueueCreateLocalList',
+      );
 
       await service.pullFromExternal();
 
       expect(getAllTodoListsSpy).toHaveBeenCalled();
-      expect(addSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'CREATE_LOCAL_LIST',
-          externalData: mockExternalLists[0],
-          externalId: 'ext-1',
-        }),
-      );
+      expect(enqueueSpy).toHaveBeenCalledWith(mockExternalLists[0]);
     });
 
     it('should enqueue UPDATE job if external list changed (checksum mismatch)', async () => {
@@ -149,16 +137,14 @@ describe('PullOrchestratorService', () => {
 
       checksumService.calculateForList.mockReturnValue('new-checksum-456');
 
-      const addSpy = jest.spyOn(inboundQueue, 'add');
+      const enqueueSpy = jest.spyOn(
+        inboundQueueService,
+        'enqueueUpdateLocalList',
+      );
 
       await service.pullFromExternal();
 
-      expect(addSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'UPDATE_LOCAL_LIST',
-          externalId: 'ext-1',
-        }),
-      );
+      expect(enqueueSpy).toHaveBeenCalledWith(mockExternalLists[0]);
     });
 
     it('should skip unchanged lists (checksum match)', async () => {
@@ -197,11 +183,14 @@ describe('PullOrchestratorService', () => {
 
       checksumService.calculateForList.mockReturnValue(sameChecksum);
 
-      const addSpy = jest.spyOn(inboundQueue, 'add');
+      const enqueueSpy = jest.spyOn(
+        inboundQueueService,
+        'enqueueUpdateLocalList',
+      );
 
       await service.pullFromExternal();
 
-      expect(addSpy).not.toHaveBeenCalled();
+      expect(enqueueSpy).not.toHaveBeenCalled();
     });
 
     it('should handle errors gracefully', async () => {
@@ -211,72 +200,6 @@ describe('PullOrchestratorService', () => {
 
       // Should not throw
       await expect(service.pullFromExternal()).resolves.not.toThrow();
-    });
-  });
-
-  describe('pushToExternal', () => {
-    it('should enqueue outbound job with correct parameters', async () => {
-      const mockTodoList: TodoList = {
-        id: 1,
-        name: 'Shopping',
-        created_at: new Date(),
-        updated_at: new Date(),
-        deleted_at: null,
-        version: 1,
-        todoItems: [],
-      };
-
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
-      await service.pushToExternal('PUSH_NEW_LIST', 'TodoList', mockTodoList);
-
-      expect(addSpy).toHaveBeenCalledWith(
-        {
-          type: 'PUSH_NEW_LIST',
-          entityType: 'TodoList',
-          localId: 1,
-          localData: mockTodoList,
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          timestamp: expect.any(Date),
-        },
-        {
-          jobId: 'PUSH_NEW_LIST-TodoList-1',
-          removeOnComplete: true,
-          removeOnFail: false,
-          attempts: 5,
-          backoff: {
-            type: 'exponential',
-            delay: 2000,
-          },
-        },
-      );
-    });
-
-    it('should use jobId for deduplication', async () => {
-      const mockTodoList: TodoList = {
-        id: 42,
-        name: 'Shopping',
-        created_at: new Date(),
-        updated_at: new Date(),
-        deleted_at: null,
-        version: 1,
-        todoItems: [],
-      };
-
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
-      await service.pushToExternal(
-        'PUSH_UPDATE_LIST',
-        'TodoList',
-        mockTodoList,
-      );
-
-      expect(addSpy).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          jobId: 'PUSH_UPDATE_LIST-TodoList-42',
-        }),
-      );
     });
   });
 });

@@ -60,11 +60,6 @@ export class OutboundQueueService {
     await this.enqueueOutboundSync('PUSH_DELETE_ITEM', 'TodoItem', entity);
   }
 
-  /**
-   * Internal helper to enqueue outbound sync jobs.
-   * Only called from controller endpoints (user-initiated actions),
-   * NOT called when InboundSyncProcessor syncs from external API.
-   */
   private async enqueueOutboundSync(
     operation: OutboundJob['type'],
     entityType: 'TodoList' | 'TodoItem',

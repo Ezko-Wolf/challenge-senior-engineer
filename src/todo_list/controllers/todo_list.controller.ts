@@ -33,10 +33,7 @@ export class TodoListController {
   @Post()
   async create(@Body() dto: CreateTodoListDto): Promise<TodoList> {
     const created = await this.todoListsService.create(dto);
-
-    // Enqueue for synchronization with external API
     await this.outboundQueueService.enqueueTodoListCreate(created);
-
     return created;
   }
 
@@ -49,18 +46,13 @@ export class TodoListController {
       Number(param.todoListId),
       dto,
     );
-
-    // Enqueue for synchronization with external API
     await this.outboundQueueService.enqueueTodoListUpdate(updated);
-
     return updated;
   }
 
   @Delete('/:todoListId')
   async delete(@Param() param: { todoListId: number }): Promise<void> {
     const deleted = await this.todoListsService.delete(param.todoListId);
-
-    // Enqueue for synchronization with external API
     await this.outboundQueueService.enqueueTodoListDelete(deleted);
   }
 }

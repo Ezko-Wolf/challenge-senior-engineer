@@ -3,11 +3,10 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bull';
 import { OutboundJob, QUEUE_NAMES } from '../interfaces/sync_job.interface';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
-import { TodoListService } from '../../todo_list/services/todo_list.service';
-import { TodoItemService } from '../../todo_item/services/todo_item.service';
 import { SyncMappingService } from '../services/sync_mapping.service';
 import { TodoList } from '../../todo_list/entities/todo_list.entity';
 import { TodoItem } from '../../todo_item/entities/todo_item.entity';
+import { ChecksumService } from '../services/checksum.service';
 
 @Processor(QUEUE_NAMES.OUTBOUND)
 export class OutboundSyncProcessor {
@@ -15,18 +14,14 @@ export class OutboundSyncProcessor {
 
   constructor(
     private readonly externalApiService: ExternalApiService,
-    private readonly todoListsService: TodoListService,
-    private readonly todoItemService: TodoItemService,
     private readonly syncMappingService: SyncMappingService,
+    private readonly checkSumService: ChecksumService,
   ) {
     this.logger.log(
       `✅ OutboundSyncProcessor initialized and listening to queue: ${QUEUE_NAMES.OUTBOUND}`,
     );
   }
 
-  // Handle all outbound job types
-  // Note: @Process() without arguments listens to ALL jobs in this queue
-  // This is necessary because NestJS/Bull doesn't support multiple @Process decorators on the same method
   @Process()
   async handleOutboundJob(job: Job<OutboundJob>): Promise<void> {
     this.logger.log(
@@ -43,9 +38,6 @@ export class OutboundSyncProcessor {
           break;
         case 'PUSH_DELETE_LIST':
           await this.pushDeleteList(job.data);
-          break;
-        case 'PUSH_NEW_ITEM':
-          await this.pushNewItem(job.data);
           break;
         case 'PUSH_UPDATE_ITEM':
           await this.pushUpdateItem(job.data);
@@ -79,32 +71,26 @@ export class OutboundSyncProcessor {
 
   private async pushNewList(jobData: OutboundJob): Promise<void> {
     const localList = jobData.localData as TodoList;
-
-    // Get source_id from environment
     const sourceId = process.env.SOURCE_SYSTEM_ID || 'local-instance-1';
-
-    // Create list in external API
     const externalList = await this.externalApiService.createTodoList({
       source_id: `${sourceId}-list-${localList.id}`,
       name: localList.name,
-      items: [], // Items will be synced separately
+      items: [],
     });
+
+    const checkSync = this.checkSumService.calculateForList(localList);
 
     await this.syncMappingService.create(
       localList.id,
       externalList.id,
       'TodoList',
-    );
-
-    this.logger.log(
-      `Pushed new list to external API. Local ID: ${localList.id}, External ID: ${externalList.id}`,
+      'external-api',
+      checkSync,
     );
   }
 
   private async pushUpdateList(jobData: OutboundJob): Promise<void> {
     const localList = jobData.localData as TodoList;
-
-    // Find external ID using SyncMapping
     const externalId = await this.syncMappingService.findExternalIdByLocalId(
       localList.id,
       'TodoList',
@@ -117,20 +103,22 @@ export class OutboundSyncProcessor {
       return;
     }
 
-    // Update list in external API
     await this.externalApiService.updateTodoList(externalId, {
       name: localList.name,
     });
 
-    this.logger.log(
-      `Updated list in external API. Local ID: ${localList.id}, External ID: ${externalId}`,
+    const checksum = this.checkSumService.calculateForList(localList);
+    await this.syncMappingService.updateSync(
+      localList.id,
+      'TodoList',
+      'external-api',
+      checksum,
     );
   }
 
   private async pushDeleteList(jobData: OutboundJob): Promise<void> {
     const localList = jobData.localData as TodoList;
 
-    // Find external ID using SyncMapping
     const externalId = await this.syncMappingService.findExternalIdByLocalId(
       localList.id,
       'TodoList',
@@ -143,56 +131,13 @@ export class OutboundSyncProcessor {
       return;
     }
 
-    // Delete list from external API
     await this.externalApiService.deleteTodoList(externalId);
-
-    // Delete sync register entry
     await this.syncMappingService.deleteByLocalId(localList.id, 'TodoList');
-
-    this.logger.log(
-      `Deleted list from external API. Local ID: ${localList.id}, External ID: ${externalId}`,
-    );
-  }
-
-  private async pushNewItem(jobData: OutboundJob): Promise<void> {
-    const localItem = jobData.localData as TodoItem;
-
-    // Get the parent list to find its external_id
-    const parentList = await this.todoListsService.get(localItem.todoListId);
-
-    if (!parentList) {
-      this.logger.error(
-        `Parent list ${localItem.todoListId} not found for item ${localItem.id}`,
-      );
-      return;
-    }
-
-    // Find parent list external ID using SyncMapping
-    const parentExternalId =
-      await this.syncMappingService.findExternalIdByLocalId(
-        parentList.id,
-        'TodoList',
-      );
-
-    if (!parentExternalId) {
-      this.logger.warn(
-        `Parent list ${parentList.id} has no external_id. Cannot push item to external API.`,
-      );
-      return;
-    }
-
-    // Note: The external API doesn't support adding items directly via PATCH
-    // Items can only be added when creating or fully updating a list
-    // This functionality would require a different approach or API endpoint
-    this.logger.warn(
-      `Cannot push new item ${localItem.id} to external API - not supported by current API design`,
-    );
   }
 
   private async pushUpdateItem(jobData: OutboundJob): Promise<void> {
     const localItem = jobData.localData as TodoItem;
 
-    // Find external ID using SyncMapping
     const externalId = await this.syncMappingService.findExternalIdByLocalId(
       localItem.id,
       'TodoItem',
@@ -205,58 +150,62 @@ export class OutboundSyncProcessor {
       return;
     }
 
-    // Get the parent list
-    const parentList = await this.todoListsService.get(localItem.todoListId);
-
-    if (!parentList) {
-      this.logger.warn(`Parent list not found for item ${localItem.id}`);
-      return;
-    }
-
-    // Find parent list external ID
     const parentExternalId =
       await this.syncMappingService.findExternalIdByLocalId(
-        parentList.id,
+        localItem.todoListId,
         'TodoList',
       );
 
     if (!parentExternalId) {
       this.logger.warn(
-        `Parent list ${parentList.id} has no external_id for item ${localItem.id}`,
+        `Parent list ${localItem.todoListId} has no external_id for item ${localItem.id}`,
       );
       return;
     }
 
-    // Note: The external API doesn't have a direct endpoint to update individual items
-    // We would need to get the full list, update the item, and push the entire list back
-    this.logger.log(
-      `Item update queued. Local ID: ${localItem.id}, External ID: ${externalId}`,
+    await this.externalApiService.updateTodoItem(
+      parentExternalId,
+      localItem.id.toString(),
+      {
+        description: localItem.description,
+        completed: localItem.done,
+      },
+    );
+
+    const checkSync = this.checkSumService.calculateForItem(localItem);
+    await this.syncMappingService.updateSync(
+      localItem.id,
+      'TodoItem',
+      'external-api',
+      checkSync,
     );
   }
 
   private async pushDeleteItem(jobData: OutboundJob): Promise<void> {
     const localItem = jobData.localData as TodoItem;
 
-    // Find external ID using SyncMapping
-    const externalId = await this.syncMappingService.findExternalIdByLocalId(
-      localItem.id,
-      'TodoItem',
-    );
+    const externalItemId =
+      await this.syncMappingService.findExternalIdByLocalId(
+        localItem.id,
+        'TodoItem',
+      );
+    const externalListId =
+      await this.syncMappingService.findExternalIdByLocalId(
+        localItem.todoListId,
+        'TodoList',
+      );
 
-    if (!externalId) {
+    if (!externalItemId || !externalListId) {
       this.logger.warn(
-        `Item ${localItem.id} has no external_id. Cannot delete from external API.`,
+        `Item ${localItem.id} in List ${externalListId} has no external_id. Cannot delete from external API.`,
       );
       return;
     }
 
-    // Delete sync register entry
-    await this.syncMappingService.deleteByLocalId(localItem.id, 'TodoItem');
-
-    // Note: The external API doesn't have a direct endpoint to delete individual items
-    // We would need to get the full list, remove the item, and push the entire list back
-    this.logger.log(
-      `Item deletion queued. Local ID: ${localItem.id}, External ID: ${externalId}`,
+    await this.externalApiService.deleteTodoItem(
+      externalListId,
+      externalItemId,
     );
+    await this.syncMappingService.deleteByLocalId(localItem.id, 'TodoItem');
   }
 }

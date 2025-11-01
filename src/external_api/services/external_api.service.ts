@@ -53,9 +53,6 @@ export class ExternalApiService {
     });
   }
 
-  /**
-   * Extracts detailed error information from Axios errors
-   */
   private handleApiError(
     error: unknown,
     operation: string,
@@ -95,7 +92,6 @@ export class ExternalApiService {
     );
   }
 
-  // TodoList endpoints
   async getAllTodoLists(): Promise<ExternalTodoList[]> {
     try {
       this.logger.debug('Fetching all todo lists from external API');
@@ -109,20 +105,8 @@ export class ExternalApiService {
     }
   }
 
-  async getTodoList(id: string): Promise<ExternalTodoList> {
-    try {
-      const { data } = await firstValueFrom(
-        this.httpService.get<ExternalTodoList>(`${this.baseUrl}/${id}`),
-      );
-      return data;
-    } catch (error) {
-      this.handleApiError(error, 'fetch list', `list ID: ${id}`);
-    }
-  }
-
   async createTodoList(dto: CreateExternalListDto): Promise<ExternalTodoList> {
     try {
-      this.logger.debug(`Creating list: ${dto.name}`);
       const { data } = await firstValueFrom(
         this.httpService.post<ExternalTodoList>(`${this.baseUrl}`, dto),
       );
@@ -157,7 +141,6 @@ export class ExternalApiService {
     }
   }
 
-  // TodoItem endpoints
   async updateTodoItem(
     listId: string,
     itemId: string,

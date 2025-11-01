@@ -15,12 +15,6 @@ async function testExternalApi() {
     console.log(`✅ Found ${lists.length} lists`);
     console.log(`   First list: ${lists[0]?.name} (ID: ${lists[0]?.id})\n`);
 
-    // Test 2: Get specific list
-    console.log('📋 Test 2: Fetching specific list...');
-    const list = await externalApiService.getTodoList('1');
-    console.log(`✅ Retrieved list: ${list.name}`);
-    console.log(`   Items: ${list.items.length}\n`);
-
     // Test 3: Create new list
     console.log('📋 Test 3: Creating new list...');
     const newList = await externalApiService.createTodoList({

@@ -7,6 +7,7 @@ import { PullOrchestratorService } from './services/pull_orchestrator.service';
 import { ConflictResolutionService } from './services/conflict_resolution.service';
 import { ChecksumService } from './services/checksum.service';
 import { OutboundQueueService } from './queue/outbound_queue.service';
+import { InboundQueueService } from './queue/inbound_queue.service';
 import { SyncMapping } from './entities/sync_mapping.entity';
 import { ExternalApiModule } from '../external_api/external_api.module';
 
@@ -44,6 +45,7 @@ const bullQueues = BullModule.registerQueue(
     ConflictResolutionService,
     ChecksumService,
     OutboundQueueService,
+    InboundQueueService,
   ],
   exports: [
     bullQueues,
@@ -52,6 +54,7 @@ const bullQueues = BullModule.registerQueue(
     ConflictResolutionService,
     ChecksumService,
     OutboundQueueService,
+    InboundQueueService,
   ],
 })
 export class SynchronizationModule {}

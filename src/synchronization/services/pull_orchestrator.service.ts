@@ -1,12 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import { Queue } from 'bull';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
 import { SyncMappingService } from './sync_mapping.service';
 import { ChecksumService } from './checksum.service';
-import { QUEUE_NAMES, OutboundJob } from '../interfaces/sync_job.interface';
-import { TodoList } from '../../todo_list/entities/todo_list.entity';
-import { TodoItem } from '../../todo_item/entities/todo_item.entity';
+import { InboundQueueService } from '../queue/inbound_queue.service';
 import { ExternalTodoList } from '../../external_api/interfaces/external_todo_list.interface';
 
 @Injectable()
@@ -17,8 +13,7 @@ export class PullOrchestratorService {
     private readonly externalApiService: ExternalApiService,
     private readonly syncMappingService: SyncMappingService,
     private readonly checksumService: ChecksumService,
-    @InjectQueue(QUEUE_NAMES.INBOUND) private readonly inboundQueue: Queue,
-    @InjectQueue(QUEUE_NAMES.OUTBOUND) private readonly outboundQueue: Queue,
+    private readonly inboundQueueService: InboundQueueService,
   ) {}
 
   /**
@@ -67,12 +62,7 @@ export class PullOrchestratorService {
         `New external list found: ${externalList.id}, enqueueing CREATE job`,
       );
 
-      await this.inboundQueue.add({
-        type: 'CREATE_LOCAL_LIST',
-        externalData: externalList,
-        externalId: externalList.id,
-        timestamp: new Date(),
-      });
+      await this.inboundQueueService.enqueueCreateLocalList(externalList);
       return;
     }
 
@@ -89,53 +79,11 @@ export class PullOrchestratorService {
         },
       );
 
-      await this.inboundQueue.add({
-        type: 'UPDATE_LOCAL_LIST',
-        externalData: externalList,
-        externalId: externalList.id,
-        timestamp: new Date(),
-      });
+      await this.inboundQueueService.enqueueUpdateLocalList(externalList);
     } else {
       this.logger.debug(
         `List ${externalList.id} unchanged (checksum match), skipping`,
       );
     }
-  }
-
-  /**
-   * Enqueue a job to push local changes to external API
-   */
-  async pushToExternal(
-    operation: OutboundJob['type'],
-    entityType: 'TodoList' | 'TodoItem',
-    entity: TodoList | TodoItem,
-  ): Promise<void> {
-    const jobId = `${operation}-${entityType}-${entity.id}`;
-
-    this.logger.debug(
-      `Enqueueing outbound job: ${operation} for ${entityType} ${entity.id}`,
-    );
-
-    await this.outboundQueue.add(
-      {
-        type: operation,
-        entityType: entityType,
-        localId: entity.id,
-        localData: entity,
-        timestamp: new Date(),
-      },
-      {
-        jobId: jobId, // Deduplication: Bull will replace existing job with same ID
-        removeOnComplete: true,
-        removeOnFail: false,
-        attempts: 5,
-        backoff: {
-          type: 'exponential',
-          delay: 2000, // 2s, 4s, 8s, 16s, 32s
-        },
-      },
-    );
-
-    this.logger.log(`Enqueued outbound job: ${jobId}`);
   }
 }
