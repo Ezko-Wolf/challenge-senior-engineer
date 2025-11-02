@@ -78,14 +78,11 @@ export class ChecksumService {
   ): Record<string, unknown> {
     const result: Record<string, unknown> = {};
 
-    // Handle TodoItem (local)
     if ('title' in entity) {
       result.title = entity.title;
       result.description = entity.description || '';
       result.done = entity.done;
-    }
-    // Handle ExternalTodoItem
-    else if ('description' in entity) {
+    } else if ('description' in entity) {
       result.description = entity.description;
       result.completed = entity.completed;
     }
@@ -106,7 +103,6 @@ export class ChecksumService {
       sortedData[key] = data[key];
     }
 
-    // Serialize to JSON and calculate MD5
     const serialized = JSON.stringify(sortedData);
     return crypto.createHash('md5').update(serialized).digest('hex');
   }

@@ -7,8 +7,8 @@ import { PullOrchestratorService } from '../services/pull_orchestrator.service';
  * This service is only registered in worker processes, not in the API.
  *
  * Architecture:
- * - API: Only handles HTTP requests, no background jobs
- * - Workers: Run this scheduler to pull from external API every minute
+ * - API: HTTP endpoints + Cron polling (1 instance)
+ * - Workers: Job processing only (N instances)
  */
 @Injectable()
 export class PullScheduler {
@@ -16,10 +16,6 @@ export class PullScheduler {
 
   constructor(private readonly syncService: PullOrchestratorService) {}
 
-  /**
-   * Polling strategy: Pull changes from external API every minute
-   * Only runs in worker processes (via WorkerAppModule)
-   */
   @Cron(CronExpression.EVERY_MINUTE)
   async handleScheduledPull(): Promise<void> {
     this.logger.debug('Cron triggered: Starting scheduled pull');

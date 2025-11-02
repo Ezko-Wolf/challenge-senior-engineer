@@ -44,7 +44,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -82,7 +81,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 2,
         todoItems: [],
       };
 
@@ -120,7 +118,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -160,7 +157,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 
@@ -200,7 +196,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 2,
         todoListId: 1,
       };
 
@@ -240,7 +235,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 
@@ -278,7 +272,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -314,7 +307,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -343,7 +335,6 @@ describe('OutboundQueueService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 

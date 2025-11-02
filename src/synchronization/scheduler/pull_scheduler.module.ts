@@ -18,10 +18,7 @@ import { PullScheduler } from './pull_scheduler.service';
  * - API remains lightweight and fast
  */
 @Module({
-  imports: [
-    ScheduleModule.forRoot(), // Enable cron jobs
-    SynchronizationModule, // Access to PullOrchestratorService
-  ],
+  imports: [ScheduleModule.forRoot(), SynchronizationModule],
   providers: [PullScheduler],
 })
 export class PullSchedulerModule {}

@@ -40,7 +40,7 @@ import { ExternalApiModule } from './external_api/external_api.module';
       username: process.env.DB_USERNAME || 'postgres',
       password: process.env.DB_PASSWORD || 'postgres',
       database: process.env.DB_DATABASE || 'nestjs_db',
-      entities: [__dirname + '/**/*.entity{.ts}'],
+      entities: [__dirname + '/**/*.entity{.ts,.js}'],
       synchronize: true,
       logging: process.env.LOG_LEVEL === 'debug',
     }),

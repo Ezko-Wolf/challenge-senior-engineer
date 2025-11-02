@@ -56,35 +56,37 @@ describe('InboundSyncProcessor', () => {
     calculateForItem: jest.fn().mockReturnValue('checksum-item-456'),
   };
 
+  const createMockRepository = (entityName: string) => {
+    if (entityName === 'TodoList') {
+      return {
+        create: jest.fn(<T>(dto: T): T => dto),
+        save: jest.fn(<T>(entity: T) => Promise.resolve({ id: 1, ...entity })),
+        findOne: jest.fn(),
+        softRemove: jest.fn(),
+      };
+    } else if (entityName === 'TodoItem') {
+      return {
+        create: jest.fn(<T>(dto: T): T => dto),
+        save: jest.fn(<T>(entity: T) => Promise.resolve({ id: 1, ...entity })),
+        softDelete: jest.fn(),
+      };
+    } else if (entityName === 'SyncMapping') {
+      return {
+        create: jest.fn(<T>(dto: T): T => dto),
+        save: jest.fn(<T>(entity: T) => Promise.resolve(entity)),
+        delete: jest.fn(),
+        update: jest.fn(),
+      };
+    }
+    return {};
+  };
+
   const mockDataSource = {
-    transaction: jest.fn((callback) => {
-      // Execute the callback with a mock EntityManager
+    transaction: jest.fn(<T>(callback: (manager: any) => Promise<T> | T) => {
       const mockManager = {
-        getRepository: jest.fn((entity) => {
-          // Return appropriate mock repository based on entity
-          if (entity.name === 'TodoList') {
-            return {
-              create: jest.fn((dto) => dto),
-              save: jest.fn((entity) => Promise.resolve({ id: 1, ...entity })),
-              findOne: jest.fn(),
-              softRemove: jest.fn(),
-            };
-          } else if (entity.name === 'TodoItem') {
-            return {
-              create: jest.fn((dto) => dto),
-              save: jest.fn((entity) => Promise.resolve({ id: 1, ...entity })),
-              softDelete: jest.fn(),
-            };
-          } else if (entity.name === 'SyncMapping') {
-            return {
-              create: jest.fn((dto) => dto),
-              save: jest.fn((entity) => Promise.resolve(entity)),
-              delete: jest.fn(),
-              update: jest.fn(),
-            };
-          }
-          return {};
-        }),
+        getRepository: jest.fn((entity: { name: string }) =>
+          createMockRepository(entity.name),
+        ),
       };
       return callback(mockManager);
     }),
@@ -401,10 +403,9 @@ describe('InboundSyncProcessor', () => {
         created_at: new Date('2025-01-01T00:00:00Z'),
         updated_at: new Date('2025-01-01T00:00:00Z'),
         deleted_at: null,
-        version: 1,
-        todoList: null as any,
+        todoList: undefined,
         syncRegisters: [],
-      };
+      } as TodoItem;
 
       const syncRegister: SyncMapping = {
         id: 1,
@@ -472,10 +473,9 @@ describe('InboundSyncProcessor', () => {
         created_at: new Date('2025-01-01T00:00:00Z'),
         updated_at: new Date('2025-01-02T00:00:00Z'),
         deleted_at: null,
-        version: 2,
-        todoList: null as any,
+        todoList: undefined,
         syncRegisters: [],
-      };
+      } as TodoItem;
 
       const syncRegister: SyncMapping = {
         id: 1,
@@ -546,10 +546,9 @@ describe('InboundSyncProcessor', () => {
         created_at: new Date('2025-01-01T00:00:00Z'),
         updated_at: new Date('2025-01-02T00:00:00Z'),
         deleted_at: null,
-        version: 2,
-        todoList: null as any,
+        todoList: undefined,
         syncRegisters: [],
-      };
+      } as TodoItem;
 
       const syncRegister: SyncMapping = {
         id: 1,
@@ -616,10 +615,9 @@ describe('InboundSyncProcessor', () => {
         created_at: new Date('2025-01-01T00:00:00Z'),
         updated_at: new Date('2025-01-01T12:00:00Z'),
         deleted_at: null,
-        version: 1,
-        todoList: null as any,
+        todoList: undefined,
         syncRegisters: [],
-      };
+      } as TodoItem;
 
       const syncRegister: SyncMapping = {
         id: 1,

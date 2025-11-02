@@ -1,16 +1,19 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TodoItemController } from '../controllers/todo_item.controller';
 import { TodoItemService } from '../services/todo_item.service';
-import { INestApplication, NotFoundException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { TodoItem } from '../entities/todo_item.entity';
-import { mockTodoLists, item1_list1 } from './mocked_data';
+import {
+  mockTodoLists,
+  mockTodoList1,
+  mockTodoItem1,
+} from '../../test-utils/mock-data';
 import { TodoListService } from '../../todo_list/services/todo_list.service';
 import { OutboundQueueService } from '../../synchronization/queue/outbound_queue.service';
 import { Repository, UpdateResult } from 'typeorm';
 
 describe('TodoItemController', () => {
-  let app: INestApplication;
   let todoItemController: TodoItemController;
   let todoItemRepositoryMock: jest.Mocked<
     Pick<
@@ -18,7 +21,7 @@ describe('TodoItemController', () => {
       'find' | 'findOneBy' | 'save' | 'update' | 'softDelete' | 'create'
     >
   >;
-  let todoListsServiceMock: jest.Mocked<Pick<TodoListService, 'get'>>;
+  let todoListServiceMock: jest.Mocked<Pick<TodoListService, 'get'>>;
   let outboundQueueServiceMock: jest.Mocked<
     Pick<
       OutboundQueueService,
@@ -38,7 +41,7 @@ describe('TodoItemController', () => {
       create: jest.fn(),
     };
 
-    todoListsServiceMock = {
+    todoListServiceMock = {
       get: jest.fn(),
     };
 
@@ -58,7 +61,7 @@ describe('TodoItemController', () => {
         },
         {
           provide: TodoListService,
-          useValue: todoListsServiceMock,
+          useValue: todoListServiceMock,
         },
         {
           provide: OutboundQueueService,
@@ -67,14 +70,8 @@ describe('TodoItemController', () => {
       ],
     }).compile();
 
-    app = module.createNestApplication();
-    await app.init();
-
     todoItemController = module.get<TodoItemController>(TodoItemController);
-  });
-
-  afterAll(async () => {
-    await app.close();
+    jest.clearAllMocks();
   });
 
   describe('index', () => {
@@ -94,8 +91,8 @@ describe('TodoItemController', () => {
 
   describe('show', () => {
     it('should return a single item by id', async () => {
-      const list = mockTodoLists[0];
-      const item: TodoItem = item1_list1;
+      const list = mockTodoList1;
+      const item: TodoItem = mockTodoItem1;
       todoItemRepositoryMock.findOneBy.mockResolvedValue(item);
       const result = await todoItemController.show(list.id, item.id);
       expect(result).toEqual(item);
@@ -114,7 +111,7 @@ describe('TodoItemController', () => {
 
   describe('create', () => {
     it('should create a new todo item', async () => {
-      const list = mockTodoLists[0];
+      const list = mockTodoList1;
       const createDto = {
         title: 'New Item',
         description: 'Test description',
@@ -128,17 +125,16 @@ describe('TodoItemController', () => {
         created_at: mockDate,
         updated_at: mockDate,
         deleted_at: null,
-        version: 1,
       };
 
-      todoListsServiceMock.get.mockResolvedValue(list);
+      todoListServiceMock.get.mockResolvedValue(list);
       todoItemRepositoryMock.create.mockReturnValue(mockCreatedItem);
       todoItemRepositoryMock.save.mockResolvedValue(mockCreatedItem);
 
       const result = await todoItemController.create(list.id, createDto);
 
       expect(result).toEqual(mockCreatedItem);
-      expect(todoListsServiceMock.get).toHaveBeenCalledWith(list.id);
+      expect(todoListServiceMock.get).toHaveBeenCalledWith(list.id);
       expect(todoItemRepositoryMock.create).toHaveBeenCalledWith(createDto);
       expect(todoItemRepositoryMock.save).toHaveBeenCalledWith(mockCreatedItem);
       expect(
@@ -153,7 +149,7 @@ describe('TodoItemController', () => {
         todoListId: 999,
       };
 
-      todoListsServiceMock.get.mockResolvedValue(null);
+      todoListServiceMock.get.mockResolvedValue(null);
 
       await expect(
         todoItemController.create(createDto.todoListId, createDto),
@@ -163,8 +159,8 @@ describe('TodoItemController', () => {
 
   describe('update', () => {
     it('should update an existing todo item', async () => {
-      const list = mockTodoLists[0];
-      const existingItem: TodoItem = item1_list1;
+      const list = mockTodoList1;
+      const existingItem: TodoItem = mockTodoItem1;
       const updateDto = { description: 'Updated description' };
       const updatedItem: TodoItem = { ...existingItem, ...updateDto };
 
@@ -209,8 +205,8 @@ describe('TodoItemController', () => {
 
   describe('delete', () => {
     it('should delete a todo item', async () => {
-      const list = mockTodoLists[0];
-      const item: TodoItem = item1_list1;
+      const list = mockTodoList1;
+      const item: TodoItem = mockTodoItem1;
 
       todoItemRepositoryMock.findOneBy.mockResolvedValue(item);
       const deleteResult: UpdateResult = {
@@ -243,8 +239,8 @@ describe('TodoItemController', () => {
 
   describe('completeTask', () => {
     it('should mark a todo item as complete', async () => {
-      const list = mockTodoLists[0];
-      const item: TodoItem = item1_list1;
+      const list = mockTodoList1;
+      const item: TodoItem = mockTodoItem1;
       const completedItem: TodoItem = { ...item, done: true };
 
       todoItemRepositoryMock.findOneBy

@@ -1,29 +1,36 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TodoListController } from '../controllers/todo_list.controller';
 import { TodoListService } from '../services/todo_list.service';
-import { INestApplication, NotFoundException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { TodoList } from '../entities/todo_list.entity';
 import { OutboundQueueService } from '../../synchronization/queue/outbound_queue.service';
+import { Repository } from 'typeorm';
+import { mockTodoList1, mockTodoLists } from '../../test-utils/mock-data';
 
 describe('TodoListController', () => {
-  let app: INestApplication;
   let todoListsController: TodoListController;
-  let todoListRepositoryMock: {
-    find: jest.Mock;
-    findOne: jest.Mock;
-    findOneBy: jest.Mock;
-    save: jest.Mock;
-    update: jest.Mock;
-    delete: jest.Mock;
-    softRemove: jest.Mock;
-    create: jest.Mock;
-  };
-  let outboundQueueServiceMock: {
-    enqueueTodoListCreate: jest.Mock;
-    enqueueTodoListUpdate: jest.Mock;
-    enqueueTodoListDelete: jest.Mock;
-  };
+  let todoListRepositoryMock: jest.Mocked<
+    Pick<
+      Repository<TodoList>,
+      | 'find'
+      | 'findOne'
+      | 'findOneBy'
+      | 'save'
+      | 'update'
+      | 'delete'
+      | 'softRemove'
+      | 'create'
+    >
+  >;
+  let outboundQueueServiceMock: jest.Mocked<
+    Pick<
+      OutboundQueueService,
+      | 'enqueueTodoListCreate'
+      | 'enqueueTodoListUpdate'
+      | 'enqueueTodoListDelete'
+    >
+  >;
 
   beforeEach(async () => {
     todoListRepositoryMock = {
@@ -58,38 +65,12 @@ describe('TodoListController', () => {
       ],
     }).compile();
 
-    app = module.createNestApplication();
-    await app.init();
-
     todoListsController = module.get<TodoListController>(TodoListController);
-  });
-
-  afterAll(async () => {
-    await app.close();
+    jest.clearAllMocks();
   });
 
   describe('index', () => {
     it('should return all todo lists', async () => {
-      const mockDate = new Date('2025-01-01T00:00:00.000Z');
-      const mockTodoLists = [
-        {
-          id: 1,
-          name: 'Shopping List',
-          created_at: mockDate,
-          updated_at: mockDate,
-          deleted_at: null,
-          version: 1,
-        },
-        {
-          id: 2,
-          name: 'Work Tasks',
-          created_at: mockDate,
-          updated_at: mockDate,
-          deleted_at: null,
-          version: 1,
-        },
-      ];
-
       todoListRepositoryMock.find.mockResolvedValue(mockTodoLists);
 
       const result = await todoListsController.index();
@@ -100,17 +81,9 @@ describe('TodoListController', () => {
 
   describe('show', () => {
     it('should return a single todo list by id', async () => {
-      const mockDate = new Date('2025-01-01T00:00:00.000Z');
-      const mockTodoList = {
-        id: 1,
-        name: 'Shopping List',
-        created_at: mockDate,
-        updated_at: mockDate,
-        deleted_at: null,
-      };
-      todoListRepositoryMock.findOneBy.mockResolvedValue(mockTodoList);
+      todoListRepositoryMock.findOneBy.mockResolvedValue(mockTodoList1);
       const result = await todoListsController.show({ todoListId: 1 });
-      expect(result).toEqual(mockTodoList);
+      expect(result).toEqual(mockTodoList1);
     });
 
     it('should return null when todo list not found', async () => {
@@ -130,6 +103,7 @@ describe('TodoListController', () => {
         created_at: mockDate,
         updated_at: mockDate,
         deleted_at: null,
+        todoItems: [],
       };
 
       todoListRepositoryMock.create.mockReturnValue(mockCreatedTodoList);
@@ -142,7 +116,10 @@ describe('TodoListController', () => {
 
     it('should propagate errors from service', async () => {
       const createDto = { name: 'New List' };
-      todoListRepositoryMock.create.mockReturnValue({});
+      todoListRepositoryMock.create.mockReturnValue({
+        id: 1,
+        name: 'New List',
+      } as any);
       todoListRepositoryMock.save.mockRejectedValue(
         new Error('Database error'),
       );
@@ -163,6 +140,7 @@ describe('TodoListController', () => {
         created_at: mockDate,
         updated_at: new Date('2025-01-02T00:00:00.000Z'),
         deleted_at: null,
+        todoItems: [],
       };
 
       todoListRepositoryMock.update.mockResolvedValue({
@@ -184,20 +162,9 @@ describe('TodoListController', () => {
   describe('delete', () => {
     it('should soft delete a todo list', async () => {
       const todoListId = 1;
-      const mockDate = new Date('2025-01-01T00:00:00.000Z');
-      const mockTodoList = {
-        id: todoListId,
-        name: 'Shopping List',
-        created_at: mockDate,
-        updated_at: mockDate,
-        deleted_at: null,
-        version: 1,
-        todoItems: [],
-      };
 
-      // Mock para delete() que usa findOne con relations
-      todoListRepositoryMock.findOne.mockResolvedValue(mockTodoList);
-      todoListRepositoryMock.softRemove.mockResolvedValue(mockTodoList);
+      todoListRepositoryMock.findOne.mockResolvedValue(mockTodoList1);
+      todoListRepositoryMock.softRemove.mockResolvedValue(mockTodoList1);
 
       await todoListsController.delete({ todoListId });
 
@@ -206,7 +173,7 @@ describe('TodoListController', () => {
         relations: ['todoItems'],
       });
       expect(todoListRepositoryMock.softRemove).toHaveBeenCalledWith(
-        mockTodoList,
+        mockTodoList1,
       );
       expect(todoListRepositoryMock.softRemove).toHaveBeenCalledTimes(1);
     });

@@ -29,7 +29,6 @@ export class ConflictResolutionService {
     const localTime = this.parseTimestamp(local.updated_at);
     const externalTime = this.parseTimestamp(external.updated_at);
 
-    // If timestamps are invalid, require manual review
     if (!localTime || !externalTime) {
       this.logger.warn('Invalid timestamps detected, requires manual review', {
         localTimestamp: local.updated_at,
@@ -38,7 +37,6 @@ export class ConflictResolutionService {
       return 'manual_review';
     }
 
-    // Compare timestamps
     if (externalTime > localTime) {
       this.logger.debug('External version is newer, using external', {
         externalTime: externalTime.toISOString(),
@@ -54,7 +52,6 @@ export class ConflictResolutionService {
       });
       return 'keep_local';
     } else {
-      // Same timestamp, no actual conflict
       this.logger.debug('Timestamps are equal, no conflict detected', {
         timestamp: localTime.toISOString(),
       });
@@ -69,8 +66,6 @@ export class ConflictResolutionService {
   private parseTimestamp(timestamp: string | Date): Date | null {
     try {
       const date = new Date(timestamp);
-
-      // Check if date is valid
       if (isNaN(date.getTime())) {
         return null;
       }

@@ -28,7 +28,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -38,7 +37,6 @@ describe('ChecksumService', () => {
         created_at: new Date('2020-01-01'), // Different timestamp
         updated_at: new Date('2021-01-01'), // Different timestamp
         deleted_at: null,
-        version: 5, // Different version
         todoItems: [],
       };
 
@@ -56,7 +54,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -66,7 +63,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -85,7 +81,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 
@@ -95,7 +90,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -105,7 +99,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [item],
       };
 
@@ -137,7 +130,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [],
       };
 
@@ -165,7 +157,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 
@@ -177,7 +168,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 
@@ -187,7 +177,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [item1, item2],
       };
 
@@ -197,7 +186,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoItems: [item2, item1], // Different order
       };
 
@@ -218,7 +206,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 
@@ -230,7 +217,6 @@ describe('ChecksumService', () => {
         created_at: new Date('2020-01-01'), // Different timestamp
         updated_at: new Date('2021-01-01'), // Different timestamp
         deleted_at: null,
-        version: 5, // Different version
         todoListId: 2, // Different parent
       };
 
@@ -250,7 +236,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 
@@ -262,7 +247,6 @@ describe('ChecksumService', () => {
         created_at: new Date(),
         updated_at: new Date(),
         deleted_at: null,
-        version: 1,
         todoListId: 1,
       };
 

@@ -43,10 +43,7 @@ export class TodoItemController {
       ...dto,
       todoListId,
     });
-
-    // Enqueue for synchronization with external API
     await this.outboundQueueService.enqueueTodoItemCreate(created);
-
     return created;
   }
 
@@ -57,8 +54,6 @@ export class TodoItemController {
     @Body() dto: UpdateTodoItemDto,
   ): Promise<TodoItem> {
     const updated = await this.todoItemService.update(itemId, dto, todoListId);
-
-    // Enqueue for synchronization with external API
     await this.outboundQueueService.enqueueTodoItemUpdate(updated);
 
     return updated;
@@ -70,8 +65,6 @@ export class TodoItemController {
     @Param('itemId') itemId: number,
   ): Promise<void> {
     const deleted = await this.todoItemService.delete(itemId, todoListId);
-
-    // Enqueue for synchronization with external API
     await this.outboundQueueService.enqueueTodoItemDelete(deleted);
   }
 
@@ -81,10 +74,7 @@ export class TodoItemController {
     @Param('itemId') itemId: number,
   ): Promise<TodoItem> {
     const updated = await this.todoItemService.completeTask(itemId, todoListId);
-
-    // Enqueue for synchronization with external API (complete is an update)
     await this.outboundQueueService.enqueueTodoItemUpdate(updated);
-
     return updated;
   }
 }

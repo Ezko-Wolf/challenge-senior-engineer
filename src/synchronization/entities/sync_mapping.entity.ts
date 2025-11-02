@@ -47,7 +47,7 @@ export class SyncMapping {
   externalId: string;
 
   @Column({ type: 'varchar', nullable: true })
-  checkSync: string | null; // MD5 hash del estado de la entidad
+  checkSync: string | null; // MD5 hash
 
   @Column({ type: 'timestamp' })
   lastSyncedAt: Date;

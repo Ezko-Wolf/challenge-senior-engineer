@@ -8,7 +8,6 @@ import {
   ManyToOne,
   OneToMany,
   JoinColumn,
-  VersionColumn,
 } from 'typeorm';
 import { TodoList } from '../../todo_list/entities/todo_list.entity';
 import { SyncMapping } from '../../synchronization/entities/sync_mapping.entity';
@@ -35,9 +34,6 @@ export class TodoItem {
 
   @DeleteDateColumn()
   deleted_at: Date | null;
-
-  @VersionColumn()
-  version: number;
 
   @ManyToOne(() => TodoList, (todoList) => todoList.todoItems)
   @JoinColumn({ name: 'todoListId' })

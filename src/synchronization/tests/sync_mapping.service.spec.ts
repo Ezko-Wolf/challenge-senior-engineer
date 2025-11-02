@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository, Not, IsNull } from 'typeorm';
@@ -7,10 +6,15 @@ import { SyncMapping } from '../entities/sync_mapping.entity';
 
 describe('SyncMappingService', () => {
   let service: SyncMappingService;
-  let repository: jest.Mocked<Repository<SyncMapping>>;
+  let repositoryMock: jest.Mocked<
+    Pick<
+      Repository<SyncMapping>,
+      'findOne' | 'create' | 'save' | 'update' | 'delete' | 'softDelete'
+    >
+  >;
 
   beforeEach(async () => {
-    const mockRepository = {
+    repositoryMock = {
       findOne: jest.fn(),
       create: jest.fn(),
       save: jest.fn(),
@@ -24,14 +28,12 @@ describe('SyncMappingService', () => {
         SyncMappingService,
         {
           provide: getRepositoryToken(SyncMapping),
-          useValue: mockRepository,
+          useValue: repositoryMock,
         },
       ],
     }).compile();
 
     service = module.get<SyncMappingService>(SyncMappingService);
-    repository = module.get(getRepositoryToken(SyncMapping));
-
     jest.clearAllMocks();
   });
 
@@ -49,9 +51,7 @@ describe('SyncMappingService', () => {
         externalSystem: 'external-api',
       };
 
-      repository.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
+      repositoryMock.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
 
       const result = await service.findLocalIdByExternalId(
         'ext-123',
@@ -59,7 +59,7 @@ describe('SyncMappingService', () => {
       );
 
       expect(result).toBe(42);
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           externalId: 'ext-123',
           externalSystem: 'external-api',
@@ -77,9 +77,7 @@ describe('SyncMappingService', () => {
         externalSystem: 'external-api',
       };
 
-      repository.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
+      repositoryMock.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
 
       const result = await service.findLocalIdByExternalId(
         'ext-item-456',
@@ -87,7 +85,7 @@ describe('SyncMappingService', () => {
       );
 
       expect(result).toBe(15);
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           externalId: 'ext-item-456',
           externalSystem: 'external-api',
@@ -97,7 +95,7 @@ describe('SyncMappingService', () => {
     });
 
     it('should return null if sync mapping not found', async () => {
-      repository.findOne.mockResolvedValue(null);
+      repositoryMock.findOne.mockResolvedValue(null);
 
       const result = await service.findLocalIdByExternalId(
         'non-existent',
@@ -117,14 +115,12 @@ describe('SyncMappingService', () => {
         externalSystem: 'external-api',
       };
 
-      repository.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
+      repositoryMock.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
 
       const result = await service.findExternalIdByLocalId(10, 'TodoList');
 
       expect(result).toBe('ext-abc');
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           todoListId: 10,
           externalSystem: 'external-api',
@@ -140,14 +136,12 @@ describe('SyncMappingService', () => {
         externalSystem: 'external-api',
       };
 
-      repository.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
+      repositoryMock.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
 
       const result = await service.findExternalIdByLocalId(20, 'TodoItem');
 
       expect(result).toBe('ext-def');
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           todoItemId: 20,
           externalSystem: 'external-api',
@@ -156,7 +150,7 @@ describe('SyncMappingService', () => {
     });
 
     it('should return null if not found', async () => {
-      repository.findOne.mockResolvedValue(null);
+      repositoryMock.findOne.mockResolvedValue(null);
 
       const result = await service.findExternalIdByLocalId(999, 'TodoList');
 
@@ -173,14 +167,12 @@ describe('SyncMappingService', () => {
         externalSystem: 'external-api',
       };
 
-      repository.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
+      repositoryMock.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
 
       const result = await service.findByExternalId('ext-xyz', 'TodoList');
 
       expect(result).toEqual(mockSyncMapping);
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           externalId: 'ext-xyz',
           externalSystem: 'external-api',
@@ -190,7 +182,7 @@ describe('SyncMappingService', () => {
     });
 
     it('should return null if not found', async () => {
-      repository.findOne.mockResolvedValue(null);
+      repositoryMock.findOne.mockResolvedValue(null);
 
       const result = await service.findByExternalId('non-existent', 'TodoItem');
 
@@ -207,14 +199,12 @@ describe('SyncMappingService', () => {
         externalSystem: 'external-api',
       };
 
-      repository.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
+      repositoryMock.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
 
       const result = await service.findByLocalId(7, 'TodoList');
 
       expect(result).toEqual(mockSyncMapping);
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           todoListId: 7,
           externalSystem: 'external-api',
@@ -230,14 +220,12 @@ describe('SyncMappingService', () => {
         externalSystem: 'external-api',
       };
 
-      repository.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
+      repositoryMock.findOne.mockResolvedValue(mockSyncMapping as SyncMapping);
 
       const result = await service.findByLocalId(12, 'TodoItem');
 
       expect(result).toEqual(mockSyncMapping);
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           todoItemId: 12,
           externalSystem: 'external-api',
@@ -258,11 +246,8 @@ describe('SyncMappingService', () => {
         checkSync: 'checksum-123',
       };
 
-      repository.create.mockReturnValue(newSyncMapping as SyncMapping);
-      repository.save.mockResolvedValue(newSyncMapping as SyncMapping);
-
-      const createSpy = jest.spyOn(repository, 'create');
-      const saveSpy = jest.spyOn(repository, 'save');
+      repositoryMock.create.mockReturnValue(newSyncMapping as SyncMapping);
+      repositoryMock.save.mockResolvedValue(newSyncMapping as SyncMapping);
 
       const result = await service.create(
         5,
@@ -273,15 +258,15 @@ describe('SyncMappingService', () => {
       );
 
       expect(result).toEqual(newSyncMapping);
-      expect(createSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.create).toHaveBeenCalledWith({
         todoListId: 5,
         externalId: 'ext-new',
         externalSystem: 'external-api',
-        lastSyncedAt: expect.any(Date),
+        lastSyncedAt: expect.any(Date) as Date,
         syncStatus: 'synced',
         checkSync: 'checksum-123',
       });
-      expect(saveSpy).toHaveBeenCalled();
+      expect(repositoryMock.save).toHaveBeenCalled();
     });
 
     it('should create sync mapping for TodoItem', async () => {
@@ -295,10 +280,8 @@ describe('SyncMappingService', () => {
         checkSync: null,
       };
 
-      repository.create.mockReturnValue(newItemMapping as SyncMapping);
-      repository.save.mockResolvedValue(newItemMapping as SyncMapping);
-
-      const createSpy = jest.spyOn(repository, 'create');
+      repositoryMock.create.mockReturnValue(newItemMapping as SyncMapping);
+      repositoryMock.save.mockResolvedValue(newItemMapping as SyncMapping);
 
       const result = await service.create(
         25,
@@ -308,11 +291,11 @@ describe('SyncMappingService', () => {
       );
 
       expect(result).toEqual(newItemMapping);
-      expect(createSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.create).toHaveBeenCalledWith({
         todoItemId: 25,
         externalId: 'ext-item-new',
         externalSystem: 'external-api',
-        lastSyncedAt: expect.any(Date),
+        lastSyncedAt: expect.any(Date) as Date,
         syncStatus: 'synced',
         checkSync: null,
       });
@@ -338,17 +321,14 @@ describe('SyncMappingService', () => {
         checkSync: 'new-checksum',
       };
 
-      repository.findOne
+      repositoryMock.findOne
         .mockResolvedValueOnce(existingMapping as SyncMapping)
         .mockResolvedValueOnce(updatedMapping as SyncMapping);
-      repository.update.mockResolvedValue({
+      repositoryMock.update.mockResolvedValue({
         affected: 1,
         raw: {},
         generatedMaps: [],
       });
-
-      const findOneSpy = jest.spyOn(repository, 'findOne');
-      const updateSpy = jest.spyOn(repository, 'update');
 
       const result = await service.updateSync(
         10,
@@ -358,11 +338,11 @@ describe('SyncMappingService', () => {
       );
 
       expect(result).toEqual(updatedMapping);
-      expect(findOneSpy).toHaveBeenCalledTimes(2);
-      expect(updateSpy).toHaveBeenCalledWith(
+      expect(repositoryMock.findOne).toHaveBeenCalledTimes(2);
+      expect(repositoryMock.update).toHaveBeenCalledWith(
         { todoListId: 10, externalSystem: 'external-api' },
         expect.objectContaining({
-          lastSyncedAt: expect.any(Date),
+          lastSyncedAt: expect.any(Date) as Date,
           syncStatus: 'synced',
           checkSync: 'new-checksum',
         }),
@@ -370,7 +350,7 @@ describe('SyncMappingService', () => {
     });
 
     it('should throw error if sync mapping not found', async () => {
-      repository.findOne.mockResolvedValue(null);
+      repositoryMock.findOne.mockResolvedValue(null);
 
       await expect(
         service.updateSync(999, 'TodoList', 'external-api', 'checksum'),
@@ -390,25 +370,22 @@ describe('SyncMappingService', () => {
         retryCount: 0,
       };
 
-      repository.findOne.mockResolvedValue(existingMapping as SyncMapping);
-      repository.update.mockResolvedValue({
+      repositoryMock.findOne.mockResolvedValue(existingMapping as SyncMapping);
+      repositoryMock.update.mockResolvedValue({
         affected: 1,
         raw: {},
         generatedMaps: [],
       });
 
-      const findOneSpy = jest.spyOn(repository, 'findOne');
-      const updateSpy = jest.spyOn(repository, 'update');
-
       await service.markAsError(10, 'TodoList', 'Network timeout');
 
-      expect(findOneSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.findOne).toHaveBeenCalledWith({
         where: {
           todoListId: 10,
           externalSystem: 'external-api',
         },
       });
-      expect(updateSpy).toHaveBeenCalledWith(
+      expect(repositoryMock.update).toHaveBeenCalledWith(
         { todoListId: 10, externalSystem: 'external-api' },
         {
           syncStatus: 'error',
@@ -419,38 +396,40 @@ describe('SyncMappingService', () => {
     });
 
     it('should do nothing if sync mapping not found', async () => {
-      repository.findOne.mockResolvedValue(null);
-
-      const updateSpy = jest.spyOn(repository, 'update');
+      repositoryMock.findOne.mockResolvedValue(null);
 
       await service.markAsError(999, 'TodoList', 'Some error');
 
-      expect(updateSpy).not.toHaveBeenCalled();
+      expect(repositoryMock.update).not.toHaveBeenCalled();
     });
   });
 
   describe('deleteByLocalId', () => {
     it('should delete sync mapping by TodoList local ID', async () => {
-      repository.delete.mockResolvedValue({ affected: 1, raw: {} });
-
-      const deleteSpy = jest.spyOn(repository, 'delete');
+      repositoryMock.softDelete.mockResolvedValue({
+        affected: 1,
+        raw: {},
+        generatedMaps: [],
+      });
 
       await service.deleteByLocalId(10, 'TodoList');
 
-      expect(deleteSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.softDelete).toHaveBeenCalledWith({
         todoListId: 10,
         externalSystem: 'external-api',
       });
     });
 
     it('should delete sync mapping by TodoItem local ID', async () => {
-      repository.delete.mockResolvedValue({ affected: 1, raw: {} });
-
-      const deleteSpy = jest.spyOn(repository, 'delete');
+      repositoryMock.softDelete.mockResolvedValue({
+        affected: 1,
+        raw: {},
+        generatedMaps: [],
+      });
 
       await service.deleteByLocalId(20, 'TodoItem');
 
-      expect(deleteSpy).toHaveBeenCalledWith({
+      expect(repositoryMock.softDelete).toHaveBeenCalledWith({
         todoItemId: 20,
         externalSystem: 'external-api',
       });

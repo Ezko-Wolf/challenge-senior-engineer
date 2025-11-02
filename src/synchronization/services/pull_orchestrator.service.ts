@@ -16,20 +16,9 @@ export class PullOrchestratorService {
     private readonly inboundQueueService: InboundQueueService,
   ) {}
 
-  /**
-   * Pull changes from external API and enqueue sync jobs.
-   * Called by PullScheduler (in workers) or manually for testing.
-   * Jobs are enqueued without named types, handled by @Process() decorator.
-   */
   async pullFromExternal(): Promise<void> {
-    this.logger.debug('Starting pull from external API');
-
     try {
       const externalLists = await this.externalApiService.getAllTodoLists();
-
-      this.logger.log(
-        `Fetched ${externalLists.length} lists from external API`,
-      );
 
       for (const externalList of externalLists) {
         await this.processExternalList(externalList);
@@ -50,13 +39,12 @@ export class PullOrchestratorService {
   private async processExternalList(
     externalList: ExternalTodoList,
   ): Promise<void> {
-    // 1. Check if list exists locally
-    const register = await this.syncMappingService.findByExternalId(
+    const existingList = await this.syncMappingService.findByExternalId(
       externalList.id,
       'TodoList',
     );
 
-    if (!register) {
+    if (!existingList) {
       // List doesn't exist locally, enqueue CREATE job
       this.logger.debug(
         `New external list found: ${externalList.id}, enqueueing CREATE job`,
@@ -66,15 +54,14 @@ export class PullOrchestratorService {
       return;
     }
 
-    // 2. List exists, check if it changed using checksum
+    // List exists, check if it changed using checksum
     const currentChecksum = this.checksumService.calculateForList(externalList);
 
-    if (currentChecksum !== register.checkSync) {
-      // List changed, enqueue UPDATE job
+    if (currentChecksum !== existingList.checkSync) {
       this.logger.debug(
         `External list ${externalList.id} changed (checksum mismatch), enqueueing UPDATE job`,
         {
-          oldChecksum: register.checkSync,
+          oldChecksum: existingList.checkSync,
           newChecksum: currentChecksum,
         },
       );
