@@ -16,10 +16,6 @@ describe('ChecksumService', () => {
     service = module.get<ChecksumService>(ChecksumService);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('calculateForList', () => {
     it('should generate consistent checksum for same TodoList', () => {
       const list1: TodoList = {

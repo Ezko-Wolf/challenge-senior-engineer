@@ -37,10 +37,6 @@ describe('SyncMappingService', () => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('findLocalIdByExternalId', () => {
     it('should find local TodoList ID by external ID', async () => {
       const mockSyncMapping: Partial<SyncMapping> = {

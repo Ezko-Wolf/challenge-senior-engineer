@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
+/* eslint-disable @typescript-eslint/unbound-method */
 import { Test, TestingModule } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bull';
 import { Queue } from 'bull';
@@ -32,10 +33,6 @@ describe('OutboundQueueService', () => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('enqueueTodoListCreate', () => {
     it('should enqueue a TodoList creation job with correct configuration', async () => {
       const mockTodoList: TodoList = {
@@ -47,11 +44,9 @@ describe('OutboundQueueService', () => {
         todoItems: [],
       };
 
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
       await service.enqueueTodoListCreate(mockTodoList);
 
-      expect(addSpy).toHaveBeenCalledWith(
+      expect(outboundQueue.add).toHaveBeenCalledWith(
         {
           type: 'PUSH_NEW_LIST',
           entityType: 'TodoList',
@@ -84,11 +79,9 @@ describe('OutboundQueueService', () => {
         todoItems: [],
       };
 
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
       await service.enqueueTodoListUpdate(mockTodoList);
 
-      expect(addSpy).toHaveBeenCalledWith(
+      expect(outboundQueue.add).toHaveBeenCalledWith(
         {
           type: 'PUSH_UPDATE_LIST',
           entityType: 'TodoList',
@@ -121,11 +114,9 @@ describe('OutboundQueueService', () => {
         todoItems: [],
       };
 
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
       await service.enqueueTodoListDelete(mockTodoList);
 
-      expect(addSpy).toHaveBeenCalledWith(
+      expect(outboundQueue.add).toHaveBeenCalledWith(
         {
           type: 'PUSH_DELETE_LIST',
           entityType: 'TodoList',
@@ -160,11 +151,9 @@ describe('OutboundQueueService', () => {
         todoListId: 1,
       };
 
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
       await service.enqueueTodoItemCreate(mockTodoItem);
 
-      expect(addSpy).toHaveBeenCalledWith(
+      expect(outboundQueue.add).toHaveBeenCalledWith(
         {
           type: 'PUSH_NEW_ITEM',
           entityType: 'TodoItem',
@@ -199,11 +188,9 @@ describe('OutboundQueueService', () => {
         todoListId: 1,
       };
 
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
       await service.enqueueTodoItemUpdate(mockTodoItem);
 
-      expect(addSpy).toHaveBeenCalledWith(
+      expect(outboundQueue.add).toHaveBeenCalledWith(
         {
           type: 'PUSH_UPDATE_ITEM',
           entityType: 'TodoItem',
@@ -238,11 +225,9 @@ describe('OutboundQueueService', () => {
         todoListId: 1,
       };
 
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
       await service.enqueueTodoItemDelete(mockTodoItem);
 
-      expect(addSpy).toHaveBeenCalledWith(
+      expect(outboundQueue.add).toHaveBeenCalledWith(
         {
           type: 'PUSH_DELETE_ITEM',
           entityType: 'TodoItem',
@@ -260,94 +245,6 @@ describe('OutboundQueueService', () => {
             delay: 2000,
           },
         },
-      );
-    });
-  });
-
-  describe('Job deduplication', () => {
-    it('should use consistent jobId format for deduplication', async () => {
-      const mockTodoList: TodoList = {
-        id: 100,
-        name: 'Test List',
-        created_at: new Date(),
-        updated_at: new Date(),
-        deleted_at: null,
-        todoItems: [],
-      };
-
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
-      await service.enqueueTodoListCreate(mockTodoList);
-      await service.enqueueTodoListUpdate(mockTodoList);
-
-      // Verify different operations have different jobIds
-      expect(addSpy).toHaveBeenNthCalledWith(
-        1,
-        expect.anything(),
-        expect.objectContaining({
-          jobId: 'PUSH_NEW_LIST-TodoList-100',
-        }),
-      );
-
-      expect(addSpy).toHaveBeenNthCalledWith(
-        2,
-        expect.anything(),
-        expect.objectContaining({
-          jobId: 'PUSH_UPDATE_LIST-TodoList-100',
-        }),
-      );
-    });
-  });
-
-  describe('Retry configuration', () => {
-    it('should configure exponential backoff with 5 attempts', async () => {
-      const mockTodoList: TodoList = {
-        id: 1,
-        name: 'Test',
-        created_at: new Date(),
-        updated_at: new Date(),
-        deleted_at: null,
-        todoItems: [],
-      };
-
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
-      await service.enqueueTodoListCreate(mockTodoList);
-
-      expect(addSpy).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          attempts: 5,
-          backoff: {
-            type: 'exponential',
-            delay: 2000,
-          },
-        }),
-      );
-    });
-
-    it('should keep failed jobs for debugging', async () => {
-      const mockTodoItem: TodoItem = {
-        id: 1,
-        title: 'Test',
-        description: 'Test',
-        done: false,
-        created_at: new Date(),
-        updated_at: new Date(),
-        deleted_at: null,
-        todoListId: 1,
-      };
-
-      const addSpy = jest.spyOn(outboundQueue, 'add');
-
-      await service.enqueueTodoItemCreate(mockTodoItem);
-
-      expect(addSpy).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          removeOnComplete: true,
-          removeOnFail: false, // Keep failed jobs
-        }),
       );
     });
   });

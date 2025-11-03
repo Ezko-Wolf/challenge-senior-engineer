@@ -100,10 +100,6 @@ describe('OutboundSyncProcessor', () => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(processor).toBeDefined();
-  });
-
   describe('PUSH_NEW_LIST', () => {
     it('should push a new list to external API', async () => {
       const localList = {

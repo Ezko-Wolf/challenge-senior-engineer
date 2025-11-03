@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/unbound-method */
 import { Test, TestingModule } from '@nestjs/testing';
 import { InboundSyncProcessor } from '../processors/inbound_sync.processor';
 import { TodoListService } from '../../todo_list/services/todo_list.service';
@@ -131,10 +132,6 @@ describe('InboundSyncProcessor', () => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(processor).toBeDefined();
-  });
-
   describe('CREATE_LOCAL_LIST', () => {
     it('should create a new list with items', async () => {
       const externalList: ExternalTodoList = {
@@ -189,22 +186,17 @@ describe('InboundSyncProcessor', () => {
 
       todoItemService.create.mockResolvedValue(createdItem as TodoItem);
 
-      const findLocalIdSpy = jest.spyOn(
-        syncMappingService,
-        'findLocalIdByExternalId',
-      );
-      const createListSpy = jest.spyOn(todoListsService, 'create');
-      const createSyncSpy = jest.spyOn(syncMappingService, 'create');
-      const createItemSpy = jest.spyOn(todoItemService, 'create');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(findLocalIdSpy).toHaveBeenCalledWith('ext-1', 'TodoList');
-      expect(createListSpy).toHaveBeenCalledWith(
+      expect(syncMappingService.findLocalIdByExternalId).toHaveBeenCalledWith(
+        'ext-1',
+        'TodoList',
+      );
+      expect(todoListsService.create).toHaveBeenCalledWith(
         { name: 'Test List' },
         expect.anything(), // EntityManager
       );
-      expect(createSyncSpy).toHaveBeenCalledWith(
+      expect(syncMappingService.create).toHaveBeenCalledWith(
         1,
         'ext-1',
         'TodoList',
@@ -212,7 +204,7 @@ describe('InboundSyncProcessor', () => {
         expect.any(String), // checksum
         expect.anything(), // EntityManager
       );
-      expect(createItemSpy).toHaveBeenCalledWith(
+      expect(todoItemService.create).toHaveBeenCalledWith(
         {
           title: 'Test Item',
           description: 'Test Item',
@@ -221,7 +213,7 @@ describe('InboundSyncProcessor', () => {
         },
         expect.anything(), // EntityManager
       );
-      expect(createSyncSpy).toHaveBeenNthCalledWith(
+      expect(syncMappingService.create).toHaveBeenNthCalledWith(
         2, // Segunda llamada (primera es para la lista)
         1, // ID del item creado
         'item-1',
@@ -255,16 +247,13 @@ describe('InboundSyncProcessor', () => {
 
       syncMappingService.findLocalIdByExternalId.mockResolvedValue(1);
 
-      const findLocalIdSpy = jest.spyOn(
-        syncMappingService,
-        'findLocalIdByExternalId',
-      );
-      const createListSpy = jest.spyOn(todoListsService, 'create');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(findLocalIdSpy).toHaveBeenCalledWith('ext-1', 'TodoList');
-      expect(createListSpy).not.toHaveBeenCalled();
+      expect(syncMappingService.findLocalIdByExternalId).toHaveBeenCalledWith(
+        'ext-1',
+        'TodoList',
+      );
+      expect(todoListsService.create).not.toHaveBeenCalled();
     });
   });
 
@@ -326,11 +315,9 @@ describe('InboundSyncProcessor', () => {
       // Mock para indicar que no hay conflicto
       mockConflictResolutionService.hasConflict.mockReturnValue(false);
 
-      const updateListSpy = jest.spyOn(todoListsService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(updateListSpy).toHaveBeenCalledWith(
+      expect(todoListsService.update).toHaveBeenCalledWith(
         1,
         { name: 'Updated List' },
         expect.anything(), // EntityManager
@@ -362,19 +349,13 @@ describe('InboundSyncProcessor', () => {
 
       syncMappingService.findLocalIdByExternalId.mockResolvedValue(1);
 
-      const deleteListSpy = jest.spyOn(todoListsService, 'delete');
-      const deleteByLocalIdSpy = jest.spyOn(
-        syncMappingService,
-        'deleteByLocalId',
-      );
-
       await processor.handleInboundJob(mockJob);
 
-      expect(deleteListSpy).toHaveBeenCalledWith(
+      expect(todoListsService.delete).toHaveBeenCalledWith(
         1,
         expect.anything(), // EntityManager
       );
-      expect(deleteByLocalIdSpy).toHaveBeenCalledWith(
+      expect(syncMappingService.deleteByLocalId).toHaveBeenCalledWith(
         1,
         'TodoList',
         'external-api',
@@ -438,11 +419,9 @@ describe('InboundSyncProcessor', () => {
       todoItemService.get.mockResolvedValue(localItem);
       mockConflictResolutionService.hasConflict.mockReturnValue(false);
 
-      const updateItemSpy = jest.spyOn(todoItemService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(updateItemSpy).toHaveBeenCalledWith(
+      expect(todoItemService.update).toHaveBeenCalledWith(
         1,
         {
           title: 'Updated Item',
@@ -511,12 +490,10 @@ describe('InboundSyncProcessor', () => {
         'keep_local',
       );
 
-      const updateItemSpy = jest.spyOn(todoItemService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
       // Should NOT update the item
-      expect(updateItemSpy).not.toHaveBeenCalled();
+      expect(todoItemService.update).not.toHaveBeenCalled();
 
       // Should update sync mapping with local checksum
       expect(mocksyncMappingService.updateSync).toHaveBeenCalledWith(
@@ -585,12 +562,10 @@ describe('InboundSyncProcessor', () => {
         'manual_review',
       );
 
-      const updateItemSpy = jest.spyOn(todoItemService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
       // Should NOT update the item
-      expect(updateItemSpy).not.toHaveBeenCalled();
+      expect(todoItemService.update).not.toHaveBeenCalled();
 
       // Should NOT update sync mapping
       expect(mocksyncMappingService.updateSync).not.toHaveBeenCalled();
@@ -653,12 +628,10 @@ describe('InboundSyncProcessor', () => {
         'use_external',
       );
 
-      const updateItemSpy = jest.spyOn(todoItemService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
       // Should update the item with external data
-      expect(updateItemSpy).toHaveBeenCalledWith(
+      expect(todoItemService.update).toHaveBeenCalledWith(
         1,
         {
           title: 'External Updated Item',
@@ -704,20 +677,14 @@ describe('InboundSyncProcessor', () => {
 
       syncMappingService.findLocalIdByExternalId.mockResolvedValue(1);
 
-      const deleteItemSpy = jest.spyOn(todoItemService, 'delete');
-      const deleteByLocalIdSpy = jest.spyOn(
-        syncMappingService,
-        'deleteByLocalId',
-      );
-
       await processor.handleInboundJob(mockJob);
 
-      expect(deleteItemSpy).toHaveBeenCalledWith(
+      expect(todoItemService.delete).toHaveBeenCalledWith(
         1,
         undefined, // todoListId
         expect.anything(), // EntityManager
       );
-      expect(deleteByLocalIdSpy).toHaveBeenCalledWith(
+      expect(syncMappingService.deleteByLocalId).toHaveBeenCalledWith(
         1,
         'TodoItem',
         'external-api',
@@ -785,21 +752,11 @@ describe('InboundSyncProcessor', () => {
         'use_external',
       );
 
-      const hasConflictSpy = jest.spyOn(
-        mockConflictResolutionService,
-        'hasConflict',
-      );
-      const resolveConflictSpy = jest.spyOn(
-        mockConflictResolutionService,
-        'resolveConflict',
-      );
-      const updateListSpy = jest.spyOn(todoListsService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(hasConflictSpy).toHaveBeenCalled();
-      expect(resolveConflictSpy).toHaveBeenCalled();
-      expect(updateListSpy).toHaveBeenCalledWith(
+      expect(mockConflictResolutionService.hasConflict).toHaveBeenCalled();
+      expect(mockConflictResolutionService.resolveConflict).toHaveBeenCalled();
+      expect(todoListsService.update).toHaveBeenCalledWith(
         1,
         { name: 'External Updated Name' },
         expect.anything(), // EntityManager
@@ -861,25 +818,14 @@ describe('InboundSyncProcessor', () => {
         'keep_local',
       );
 
-      const hasConflictSpy = jest.spyOn(
-        mockConflictResolutionService,
-        'hasConflict',
-      );
-      const resolveConflictSpy = jest.spyOn(
-        mockConflictResolutionService,
-        'resolveConflict',
-      );
-      const updateListSpy = jest.spyOn(todoListsService, 'update');
-      const updateSyncSpy = jest.spyOn(syncMappingService, 'updateSync');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(hasConflictSpy).toHaveBeenCalled();
-      expect(resolveConflictSpy).toHaveBeenCalled();
+      expect(mockConflictResolutionService.hasConflict).toHaveBeenCalled();
+      expect(mockConflictResolutionService.resolveConflict).toHaveBeenCalled();
       // Should NOT update local list
-      expect(updateListSpy).not.toHaveBeenCalled();
+      expect(todoListsService.update).not.toHaveBeenCalled();
       // Should update sync register to mark as synced
-      expect(updateSyncSpy).toHaveBeenCalledWith(
+      expect(syncMappingService.updateSync).toHaveBeenCalledWith(
         1,
         'TodoList',
         'external-api',
@@ -940,18 +886,11 @@ describe('InboundSyncProcessor', () => {
         'manual_review',
       );
 
-      const resolveConflictSpy = jest.spyOn(
-        mockConflictResolutionService,
-        'resolveConflict',
-      );
-      const updateListSpy = jest.spyOn(todoListsService, 'update');
-      const markAsErrorSpy = jest.spyOn(syncMappingService, 'markAsError');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(resolveConflictSpy).toHaveBeenCalled();
-      expect(updateListSpy).not.toHaveBeenCalled();
-      expect(markAsErrorSpy).toHaveBeenCalledWith(
+      expect(mockConflictResolutionService.resolveConflict).toHaveBeenCalled();
+      expect(todoListsService.update).not.toHaveBeenCalled();
+      expect(syncMappingService.markAsError).toHaveBeenCalledWith(
         1,
         'TodoList',
         'Conflict requires manual review',
@@ -982,14 +921,11 @@ describe('InboundSyncProcessor', () => {
       syncMappingService.findLocalIdByExternalId.mockResolvedValue(1);
       todoListsService.get.mockResolvedValue(null); // List not found
 
-      const getListSpy = jest.spyOn(todoListsService, 'get');
-      const updateListSpy = jest.spyOn(todoListsService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
-      expect(getListSpy).toHaveBeenCalledWith(1);
+      expect(todoListsService.get).toHaveBeenCalledWith(1);
       // Should NOT update since list doesn't exist
-      expect(updateListSpy).not.toHaveBeenCalled();
+      expect(todoListsService.update).not.toHaveBeenCalled();
     });
 
     it('should not update if localId not found in sync mapping', async () => {
@@ -1016,12 +952,10 @@ describe('InboundSyncProcessor', () => {
       // No local mapping found
       syncMappingService.findLocalIdByExternalId.mockResolvedValue(null);
 
-      const updateListSpy = jest.spyOn(todoListsService, 'update');
-
       await processor.handleInboundJob(mockJob);
 
       // Should NOT update since mapping doesn't exist
-      expect(updateListSpy).not.toHaveBeenCalled();
+      expect(todoListsService.update).not.toHaveBeenCalled();
     });
   });
 });

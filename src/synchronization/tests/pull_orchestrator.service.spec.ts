@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/unbound-method */
 import { Test, TestingModule } from '@nestjs/testing';
 import { PullOrchestratorService } from '../services/pull_orchestrator.service';
 import { ExternalApiService } from '../../external_api/services/external_api.service';
@@ -66,10 +67,6 @@ describe('PullOrchestratorService', () => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('pullFromExternal', () => {
     it('should fetch external lists and process them', async () => {
       const mockExternalLists = [
@@ -86,19 +83,12 @@ describe('PullOrchestratorService', () => {
       externalApiService.getAllTodoLists.mockResolvedValue(mockExternalLists);
       syncMappingService.findByExternalId.mockResolvedValue(null);
 
-      const getAllTodoListsSpy = jest.spyOn(
-        externalApiService,
-        'getAllTodoLists',
-      );
-      const enqueueSpy = jest.spyOn(
-        inboundQueueService,
-        'enqueueCreateLocalList',
-      );
-
       await service.pullFromExternal();
 
-      expect(getAllTodoListsSpy).toHaveBeenCalled();
-      expect(enqueueSpy).toHaveBeenCalledWith(mockExternalLists[0]);
+      expect(externalApiService.getAllTodoLists).toHaveBeenCalled();
+      expect(inboundQueueService.enqueueCreateLocalList).toHaveBeenCalledWith(
+        mockExternalLists[0],
+      );
     });
 
     it('should enqueue UPDATE job if external list changed (checksum mismatch)', async () => {
@@ -137,14 +127,11 @@ describe('PullOrchestratorService', () => {
 
       checksumService.calculateForList.mockReturnValue('new-checksum-456');
 
-      const enqueueSpy = jest.spyOn(
-        inboundQueueService,
-        'enqueueUpdateLocalList',
-      );
-
       await service.pullFromExternal();
 
-      expect(enqueueSpy).toHaveBeenCalledWith(mockExternalLists[0]);
+      expect(inboundQueueService.enqueueUpdateLocalList).toHaveBeenCalledWith(
+        mockExternalLists[0],
+      );
     });
 
     it('should skip unchanged lists (checksum match)', async () => {
@@ -183,14 +170,9 @@ describe('PullOrchestratorService', () => {
 
       checksumService.calculateForList.mockReturnValue(sameChecksum);
 
-      const enqueueSpy = jest.spyOn(
-        inboundQueueService,
-        'enqueueUpdateLocalList',
-      );
-
       await service.pullFromExternal();
 
-      expect(enqueueSpy).not.toHaveBeenCalled();
+      expect(inboundQueueService.enqueueUpdateLocalList).not.toHaveBeenCalled();
     });
 
     it('should handle errors gracefully', async () => {

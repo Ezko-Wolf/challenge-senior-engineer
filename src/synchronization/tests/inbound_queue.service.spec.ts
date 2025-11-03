@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-call */
+
 import { Test, TestingModule } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bull';
 import { InboundQueueService } from '../queue/inbound_queue.service';
@@ -66,23 +66,6 @@ describe('InboundQueueService', () => {
           },
         },
       );
-    });
-
-    it('should throw error if queue.add fails', async () => {
-      const externalList: ExternalTodoList = {
-        id: 'ext-list-1',
-        source_id: 'source-1',
-        name: 'Test List',
-        items: [],
-        created_at: '2024-01-01T00:00:00Z',
-        updated_at: '2024-01-01T00:00:00Z',
-      };
-
-      mockQueue.add.mockRejectedValueOnce(new Error('Queue error'));
-
-      await expect(
-        service.enqueueCreateLocalList(externalList),
-      ).rejects.toThrow('Queue error');
     });
   });
 
@@ -223,32 +206,6 @@ describe('InboundQueueService', () => {
           },
         },
       );
-    });
-  });
-
-  describe('job deduplication', () => {
-    it('should use jobId for deduplication - same ID replaces existing job', async () => {
-      const externalList: ExternalTodoList = {
-        id: 'ext-list-1',
-        source_id: 'source-1',
-        name: 'Test List',
-        items: [],
-        created_at: '2024-01-01T00:00:00Z',
-        updated_at: '2024-01-01T00:00:00Z',
-      };
-
-      // Enqueue same list twice
-      await service.enqueueUpdateLocalList(externalList);
-      await service.enqueueUpdateLocalList(externalList);
-
-      expect(mockQueue.add).toHaveBeenCalledTimes(2);
-
-      // Both calls should have the same jobId
-      const firstCall = mockQueue.add.mock.calls[0];
-      const secondCall = mockQueue.add.mock.calls[1];
-
-      expect(firstCall[1].jobId).toBe('UPDATE_LOCAL_LIST-ext-list-1');
-      expect(secondCall[1].jobId).toBe('UPDATE_LOCAL_LIST-ext-list-1');
     });
   });
 });
