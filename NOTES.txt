@@ -1,0 +1,526 @@
+1. HIGH-LEVEL OVERVIEW
+
+Esta implementación proporciona un sistema de sincronización bidireccional
+entre la API local de ToDo y una API externa de ToDo
+(REST). La sincronización utiliza un enfoque basado en polling con colas de
+trabajos duales (inbound/outbound) para manejar el flujo de datos en ambas
+direcciones.
+
+Patrón de Arquitectura: Event-Driven Polling con Sistema de Colas Dual
+------------------------------------------------------------------------
+
+    Local API ←──[Inbound Queue]──← Polling ←──┐
+        ↓                                       │
+    [Outbound Queue] ──────────────────→ External API
+
+
+
+2. KEY DESIGN DECISIONS
+
+Decision 1: Polling vs Webhooks
+--------------------------------
+
+DECISION: Usar polling cada 60 segundos
+
+MOTIVO:
+- La API externa NO proporciona soporte para webhooks según la especificación
+  OpenAPI
+- No hay endpoints disponibles para registrar callback URLs
+- No hay soporte para WebSocket o Server-Sent Events documentado
+
+TRADE-OFFS:
+✗ Latencia: Los cambios tardan hasta 60 segundos en sincronizarse
+✗ Carga: El polling crea carga constante incluso sin cambios
+✓ Configurable: El intervalo puede ajustarse según requisitos
+
+OPTIMIZACIÓN DE PERFORMANCE:
+- Usar checksums (MD5 hash) para evitar procesar entidades sin cambios
+- Solo crear jobs de cola para entidades que realmente cambiaron
+- Evitar escrituras innecesarias en base de datos
+
+MEJORA FUTURA:
+Si la API externa añade soporte para webhooks, reemplazar polling con
+enfoque event-driven:
+- Reducir latencia
+- Reducir carga del servidor significativamente
+- Mejor experiencia de usuario
+
+
+Decision 2: Tabla SyncMapping (Estrategia de Desacoplamiento)
+--------------------------------------------------------------
+
+DECISION: Usar tabla sync_mapping separada en lugar de añadir external_id
+directamente a las entidades de dominio
+
+BENEFICIOS:
+✓ Cero acoplamiento: Entidades de dominio permanecen limpias, sin detalles
+  de infraestructura
+✓ Extensibilidad: Puede sincronizar con múltiples sistemas externos
+  (Google Tasks, Notion, etc.)
+✓ Separación de Responsabilidades: Lógica de sincronización aislada de
+  lógica de negocio
+✓ Fácil de remover: Eliminar tabla sync_mapping desactiva sincronización
+  completamente
+✓ Auditoría completa: Rastrea cuándo se sincronizó cada entidad, estados de
+  error, conteo de reintentos
+
+TRADE-OFFS:
+⚠ Las consultas requieren JOIN: SELECT * FROM todo_list JOIN sync_mapping
+⚠ Ligeramente más código: Necesita SyncMappingService para búsquedas
+✓ Performance: Con índices apropiados
+
+ÍNDICES CREADOS:
+    sync_mapping(todoListId, externalSystem);
+    sync_mapping(todoItemId, externalSystem);
+    sync_mapping(externalSystem, externalId);
+
+
+Decision 3: Estrategia de Resolución de Conflictos
+---------------------------------------------------
+
+DECISION: Last-Write-Wins (LWW) basado en timestamp updated_at
+
+MOTIVO:
+- Simple y comportamiento predecible
+- Funciona con datos disponibles (ambas APIs tienen updated_at)
+- No requiere lógica compleja de merge
+- Patrón comúnmente usado en sistemas distribuidos
+
+LIMITACIONES:
+✗ Puede perder actualizaciones concurrentes:
+  T=0: Local: { name: "Shopping", completed: false }
+  T=1: User A (local): Sets completed = true
+  T=2: User B (external): Changes name = "Grocery"
+  T=3: Sync: Solo el cambio de User B sobrevive (LWW sobrescribe User A)
+
+✗ No hay merge a nivel de campo (entidad completa se reemplaza)
+✗ No hay detección/notificación de conflictos a usuarios
+
+ALTERNATIVA:
+- Event Sourcing: Almacena todos los cambios como eventos, puede reconstruir
+  cualquier estado
+  Complejidad: Muy alta, requiere event store, proyecciones
+
+
+Decision 4: Estrategia de Retry y Backoff
+------------------------------------------
+
+DECISION: Backoff exponencial con diferentes conteos de retry por cola
+
+CONFIGURACIÓN:
+
+Cola                           Intentos  Backoff      Delay Base
+-------------------------------------------------------------------------
+Inbound (External → Local)     3         Exponencial  1s
+Outbound (Local → External)    5         Exponencial  2s
+
+SCHEDULE DE BACKOFF:
+
+Inbound (3 intentos):
+  Intento 1: delay 1s
+  Intento 2: delay 2s
+  Intento 3: delay 4s
+  → Total: ~7 segundos antes de rendirse
+
+Outbound (5 intentos):
+  Intento 1: delay 2s
+  Intento 2: delay 4s
+  Intento 3: delay 8s
+  Intento 4: delay 16s
+  Intento 5: delay 32s
+  → Total: ~62 segundos antes de rendirse
+
+MOTIVO:
+
+¿Por qué menos reintentos para Inbound?
+- Si falla job inbound, el próximo ciclo de polling (60s) lo reintentará
+  de todas formas
+- No hay pérdida de datos: la API externa aún tiene los datos
+- Fallar rápido y dejar que polling lo maneje
+
+¿Por qué más reintentos para Outbound?
+- CRÍTICO: Si falla outbound, el cambio local del usuario podría perderse
+- El usuario espera que sus cambios se propaguen
+- Stakes más altos: preferir reintentar más antes de rendirse
+
+¿Por qué Backoff Exponencial?
+1. Los fallos transitorios se recuperan: Si la API externa está
+   temporalmente caída (deploy, restart), el backoff exponencial le da
+   tiempo para recuperarse
+
+2. Evita sobrecarga:
+   Sin backoff:
+     API crashea → 1000 clientes reintentarán inmediatamente → API
+     sobrecargada → crashea de nuevo
+
+   Con backoff exponencial:
+     API crashea → Clientes reintentarán a 1s, 2s, 4s, 8s... → Carga se
+     distribuye en el tiempo → API se recupera
+
+FAILED QUEUE:
+Cuando se encola un job, se especifica removeOnFail: false.
+
+COMPORTAMIENTO:
+Después de agotar todos los reintentos (5 para outbound, 3 para inbound), Bull
+AUTOMÁTICAMENTE mueve los jobs fallidos a una estructura en Redis llamada
+bull:sync-outbound:failed (sorted set).
+
+LIMITACIÓN:
+Los jobs en failed queue permanecen en MEMORIA de Redis. Si Redis se reinicia
+sin persistence (appendonly=yes), estos jobs se pierden.
+
+MEJORA FUTURA:
+Implementar persistencia de failed jobs a base de datos:
+- Tabla failed_jobs
+- Worker listener que captura eventos de "job failed"
+- Persiste payload, error, stack trace, intentos
+- Permite retry manual via endpoint de administración
+- Sobrevive reinicios de Redis
+- Facilita análisis histórico de errores
+
+
+Decision 5: Optimización con Checksums
+---------------------------------------
+
+DECISION: Usar checksums MD5 para evitar sincronización innecesaria
+
+BENEFICIOS:
+✓ Performance: Comparación O(1) en lugar de O(n) campo por campo
+✓ Escrituras reducidas: Saltar entidades sin cambios (importante para
+  datasets grandes)
+✓ Jobs de cola reducidos: No encolar trabajo innecesario
+✓ Optimización de llamadas a API: Cumple requisito "minimizar llamadas a API"
+
+¿POR QUÉ MD5 (no SHA-256)?
+✓ Computación más rápida
+✓ Unicidad suficiente para este caso de uso (probabilidad de colisión
+  insignificante)
+✗ No es criptográficamente seguro (pero no necesitamos seguridad aquí)
+✓ Integrado en módulo crypto de Node.js
+
+
+Decision 6: Arquitectura de Módulos Separados (API vs Workers)
+---------------------------------------------------------------
+
+DECISION: Crear WorkerAppModule separado del AppModule principal
+
+ESTRUCTURA:
+    src/
+    ├── app.module.ts              # API HTTP (importa SynchronizationModule)
+    ├── worker_app.module.ts       # Workers (importa SynchronizationProcessorsModule)
+    ├── main.ts                    # Entry point API
+    └── worker.ts                  # Entry point Workers
+
+MOTIVO:
+- Evita dependencias circulares entre módulos
+- API no necesita cargar processors (ahorra memoria)
+- Workers no necesitan cargar controllers HTTP
+- Permite escalar API y Workers independientemente
+- Deployment flexible (puede correr en containers separados)
+
+ARQUITECTURA:
+    SynchronizationModule (compartido):
+    - ExternalApiModule
+    - BullModule (colas)
+    - SyncMappingRepository
+    - ChecksumService
+    - ConflictResolutionService
+
+    API (app.module.ts):
+    - SynchronizationModule
+    - TodoListModule (con hooks a OutboundQueueService)
+    - TodoItemModule (con hooks a OutboundQueueService)
+    - PullSchedulerModule (cron polling)
+
+    Workers (worker_app.module.ts):
+    - SynchronizationProcessorsModule
+      - InboundSyncProcessor
+      - OutboundSyncProcessor
+      - SynchronizationModule
+      - TodoListModule (para crear/actualizar entidades)
+      - TodoItemModule (para crear/actualizar entidades)
+
+BENEFICIOS:
+✓ Separación clara de responsabilidades
+✓ Sin dependencias circulares
+✓ API ligera (no carga processors)
+✓ Workers ligeros (no cargan HTTP server)
+✓ Fácil de escalar horizontalmente
+
+Ambos workers escuchan las mismas colas (sync-inbound, sync-outbound) y Bull
+distribuye los jobs automáticamente entre ambos.
+
+
+Decision 7: Error Handling con Try-Catch y Re-throw
+----------------------------------------------------
+
+DECISION: Capturar errores en capa de servicio, logear, y re-throw para que
+Bull maneje retry
+
+MOTIVO:
+- Logging explícito tanto de éxito como de error
+- Stack trace completo para debugging
+- Controller recibe error y puede retornar HTTP 500 apropiadamente
+
+CAPAS DE MANEJO:
+1. Service: Captura, loguea, re-throw
+2. Controller: Captura, retorna HTTP error code apropiado
+3. Bull: Reintenta job según configuración de backoff
+
+BENEFICIO:
+✓ Visibilidad completa de flujo de error
+✓ Debugging mejorado con stack traces
+✓ Usuario recibe feedback correcto
+
+
+3. RESILIENCE AND ERROR HANDLING
+
+El sistema implementa múltiples capas de resiliencia para manejar diferentes
+modos de fallo:
+
+Capa 1: HTTP Retry Logic (ExternalApiService) -> axios-retry con backoff exponencial (3 intentos).
+Capa 2: Bull Queue Retry Logic
+Capa 3: SyncMapping Error Tracking -> Tabla sync_mapping registra estado de sincronización
+Capa 4: Bull Job Locking (Race Condition Prevention) -> Bull utiliza Redis para implementar locks distribuidos,
+garantizando que solo un worker procese un job específico a la vez.
+Si llegan múltiples actualizaciones para la misma entidad:
+- Jobs posteriores REEMPLAZAN jobs pendientes con mismo jobId
+- Solo se procesa la versión más reciente
+- No hay procesamiento duplicado
+Capa 5: Logging Estructurado -> Logger de NestJS con contexto para trazabilidad completa
+
+
+4. EDGE CASES
+
+Edge Case 1: Deletes Concurrentes
+----------------------------------
+
+ESCENARIO:
+    Local: Usuario elimina TodoList #5
+    External: Otro usuario elimina misma lista
+
+
+RESULTADO: 404 se trata como condición de éxito (entidad ya no existe)
+
+
+Edge Case 2: API Externa No Disponible por Período Extendido
+-------------------------------------------------------------
+
+ESCENARIO:
+    API externa caída por 2 horas
+    Usuarios locales realizan 100 cambios
+
+MANEJO:
+Ver Decision 4 para retry strategy. Los cambios se acumulan en failed queue.
+Ver Mejora 7 para gestión de failed queue y Mejora 8 para reconciliación.
+
+
+Edge Case 3: Fallos Parciales de Lote
+--------------------------------------
+
+ESCENARIO:
+    TodoList tiene 10 items
+    Worker inbound sincroniza lista + items
+    Item #5 falla al sincronizar (error de validación)
+
+MANEJO:
+- Procesar items individualmente (no en lote)
+- Cada item es job separado en cola
+- Item #5 falla y reintenta independientemente
+- Otros 9 items tienen éxito
+- Sync parcial es aceptable (eventualmente consistente)
+
+BENEFICIOS:
+✓ Fallos aislados (un item malo no bloquea otros)
+✓ Granularidad fina para retry
+✓ Mejor observabilidad (qué item específico falló)
+
+
+Edge Case 4: Diferencia de Relojes
+-----------------------------------
+
+Ver Decision 3 y Asunción 2 para limitaciones de Last-Write-Wins con clock skew.
+
+
+Edge Case 5: Worker Procesa Job con Entidad Ya Eliminada
+---------------------------------------------------------
+
+ESCENARIO:
+    T=0: TodoList #5 se actualiza → UPDATE job encolado
+    T=1: TodoList #5 se elimina → DELETE job encolado
+    T=2: Worker procesa UPDATE job (DELETE aún pendiente)
+
+RESULTADO: Update se salta limpiamente, DELETE job lo manejará
+
+
+5. AREAS FOR IMPROVEMENT
+
+Mejora 1: Soporte de Webhooks (Alta Prioridad)
+-----------------------------------------------
+
+Ver Decision 1 para contexto completo.
+
+PROPUESTA PARA EQUIPO DE API EXTERNA:
+Implementar sistema de registro de webhooks lo cual mejora la comunicacion, reduce latencia,
+reduce carga de procesamiento, provee forma para sincronizar eliminaciones de forma sencilla.
+
+
+Mejora 2: Sincronización Incremental
+-------------------------------------
+
+PROPUESTA:
+Endpoint modificado para retornar solo entidades modificadas desde timestamp:
+    GET /todolists?updated_since=2024-01-20T10:00:00Z
+
+BENEFICIOS:
+✓ Reducir tamaño de payload y procesamiento
+✓ Mejor para datasets grandes (ver Asunción 5)
+
+
+Mejora 3: Operaciones por Lotes
+--------------------------------
+
+PROPUESTA:
+
+Nuevo endpoint:
+    POST /todolists/batch
+    {
+      "operations": [
+        { "op": "create", "data": { "name": "Shopping" } },
+        { "op": "update", "id": "abc-123", "data": { "name": "Grocery" } },
+        { "op": "delete", "id": "xyz-789" }
+      ]
+    }
+
+Respuesta:
+    {
+      "results": [
+        { "status": "success", "id": "new-id-456" },
+        { "status": "success", "id": "abc-123" },
+        { "status": "success", "id": "xyz-789" }
+      ]
+    }
+
+BENEFICIOS:
+✓ Reducir llamadas a API de N a 1
+✓ Operaciones atómicas (todas tienen éxito o todas fallan)
+✓ Mejor performance para cambios en ráfaga
+
+
+Mejora 4: Mejor Resolución de Conflictos
+-----------------------------------------
+
+Ver Decision 3 para limitaciones actuales de Last-Write-Wins.
+
+Este punto queda abierto ya que hay varias opciones, lo ideal seria evaluar
+hacia donde necesita ir el proyecto para determinar la mejor estrategia.
+
+Mejora 5: Mejoras de Observabilidad
+------------------------------------
+
+PROPUESTA:
+- Dashboards de salud de sincronización con alertas
+- Tracing para identificar cuellos de botella
+- Seguimiento completo: Local API → Queue → Worker → External API
+
+
+Mejora 6: Gestión de Failed Queue
+----------------------------------
+
+Ver Decision 4 para contexto de failed queue.
+
+PROPUESTA:
+Endpoints de administración para listar y reintentar failed jobs, más dashboard
+web para visualización y gestión.
+
+BENEFICIOS:
+✓ Recuperación más fácil de outages sin acceso a Redis CLI
+✓ Mejor para operadores no-técnicos
+
+
+Mejora 7: Reconciliación Completa Programada
+---------------------------------------------
+
+PROPUESTA:
+Tarea cron que compara todas las entidades locales vs externas periódicamente
+(ej. diariamente fuera de horas pico).
+
+BENEFICIOS:
+✓ Recupera de outages extendidos automáticamente
+✓ Detecta divergencias no capturadas
+✓ Garantiza consistencia eventual
+
+
+6. ASSUMPTIONS
+
+Asunción 1: Disponibilidad de API Externa
+------------------------------------------
+
+ASUMIDO:
+- La API externa puede estar temporalmente no disponible (manejado con retries)
+- La API externa eventualmente se vuelve disponible (sin outages permanentes)
+- La API externa respeta semántica HTTP estándar
+
+VALIDACIÓN:
+Ver Decision 4 para retry logic y Decision 1 para polling recovery.
+
+SI FALLA:
+Outage permanente requeriría estrategia de fallback o modo offline.
+
+
+Asunción 2: Confiabilidad de Timestamps
+----------------------------------------
+
+ASUMIDO:
+- Timestamps updated_at son precisos y monótonamente crecientes
+- Diferencia de relojes entre sistemas es mínima (<5 segundos)
+- Timestamps están en formato ISO 8601 y son timezone-aware
+
+VALIDACIÓN:
+✓ Ambas APIs usan timestamps ISO 8601 con TypeORM generándolos automáticamente
+✓ Servidores modernos usan NTP
+
+
+Asunción 3: Unicidad de source_id
+----------------------------------
+
+ASUMIDO:
+- Cada instancia del sistema tiene SOURCE_SYSTEM_ID único en variable de
+  entorno
+- Formato de source_id: {SOURCE_SYSTEM_ID}-{entity_type}-{local_id}
+- Sin colisiones entre diferentes instancias
+
+VALIDACIÓN:
+✓ SOURCE_SYSTEM_ID se configura en .env
+✓ Formato consistente aplicado en código
+
+SI FALLA:
+- Colisiones de source_id causarían conflictos en API externa
+- Solución: Usar UUIDs en lugar de IDs incrementales
+
+
+Asunción 4: Confiabilidad de Red
+---------------------------------
+
+ASUMIDO:
+- Problemas de red son transitorios (manejados con retries)
+- Sin particiones de red persistentes
+- Timeouts HTTP configurados apropiadamente (10 segundos)
+
+VALIDACIÓN:
+Ver Decision 4 para manejo de errores de red y timeouts.
+
+
+Asunción 5: Volumen de Datos
+-----------------------------
+
+ASUMIDO:
+- Dataset es razonablemente grande (miles, no millones de entidades)
+- Hacer polling de dataset completo cada 60s es aceptable
+- Si se necesita escalar, implementar paginación (API externa actualmente no
+  soporta)
+
+VALIDACIÓN:
+Ver Decision 5 para optimización con checksums y Decision 6 para escalabilidad
+horizontal.
+
